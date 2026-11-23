@@ -128,7 +128,7 @@ async function loadHandlers(): Promise<Record<JobKind, Handler>> {
     detail_weeks: async (p) => detailWeeks(String(p.planId), (p.weekIndexes as number[]) ?? []),
     analyze_activity: async (p) => analyzeActivity(String(p.activityId)),
     weekly_review: async (p) => {
-      const weeks = await weeklyReview();
+      const weeks = await weeklyReview(typeof p.week === "string" ? p.week : undefined);
       if (weeks.length && typeof p.planId === "string") await enqueue("detail_weeks", { planId: p.planId, weekIndexes: weeks });
     },
     coach_note: async (p) => handleCoachNote(String(p.text), p.trigger === "missed" ? "missed" : "coach_note"),

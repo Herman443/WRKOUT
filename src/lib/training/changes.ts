@@ -4,7 +4,7 @@ import { plannedWorkoutInputSchema, type PlannedLite, type PlannedWorkoutInput }
 import { QUALITY_TYPES } from "./workout-structure";
 
 // A change set is a list of edits to upcoming planned workouts, proposed by the coach.
-// Small sets are applied automatically; anything bigger waits for approval.
+// Every set waits for the athlete's approval; the scope only says how big it is.
 
 export const changeOpSchema = z.union([
   z.object({
@@ -71,6 +71,60 @@ export function classifyChanges(
   }
 
   return { scope: reasons.length ? "major" : "minor", reasons: [...new Set(reasons)] };
+}
+
+/** The workout ids and calendar dates an op affects. */
+function touched(op: ChangeOp, byId: Map<string, PlannedLite>) {
+  const ids = "workoutId" in op ? [op.workoutId] : [];
+  const dates = [
+    "workoutId" in op ? byId.get(op.workoutId)?.date : undefined,
+    op.op === "move" ? op.newDate : undefined,
+    op.op === "modify" || op.op === "add" ? op.workout.date : undefined,
+  ].filter((d): d is string => !!d);
+  return { ids, dates };
+}
+
+function touchSet(ops: ChangeOp[], byId: Map<string, PlannedLite>) {
+  const ids = new Set<string>();
+  const dates = new Set<string>();
+  for (const op of ops) {
+    const t = touched(op, byId);
+    t.ids.forEach((id) => ids.add(id));
+    t.dates.forEach((d) => dates.add(d));
+  }
+  return { ids, dates };
+}
+
+const hits = (op: ChangeOp, set: { ids: Set<string>; dates: Set<string> }, byId: Map<string, PlannedLite>) => {
+  const t = touched(op, byId);
+  return t.ids.some((id) => set.ids.has(id)) || t.dates.some((d) => set.dates.has(d));
+};
+
+/** Whether two change sets touch any of the same workouts or days. */
+export function changesOverlap(a: ChangeOp[], b: ChangeOp[], current: PlannedLite[]): boolean {
+  const byId = new Map(current.map((w) => [w.id, w]));
+  const set = touchSet(b, byId);
+  return a.some((op) => hits(op, set, byId));
+}
+
+/**
+ * Folds a newer change set into an older one: the newer ops win wherever both touch the
+ * same workout or day, and older ops that no longer apply (workout gone or already past)
+ * are dropped. Returns the combined ops and how many of the older ones survived.
+ */
+export function mergeChanges(older: ChangeOp[], newer: ChangeOp[], current: PlannedLite[], today: string) {
+  const byId = new Map(current.map((w) => [w.id, w]));
+  const set = touchSet(newer, byId);
+  const kept = older.filter((op) => {
+    if ("workoutId" in op) {
+      const w = byId.get(op.workoutId);
+      if (!w || w.date < today || w.status !== "planned") return false;
+    }
+    if ((op.op === "add" || op.op === "modify") && op.workout.date < today) return false;
+    if (op.op === "move" && op.newDate < today) return false;
+    return !hits(op, set, byId);
+  });
+  return { ops: [...kept, ...newer], keptOlder: kept.length };
 }
 
 function weekSeconds(workouts: PlannedLite[], weekStart: string) {

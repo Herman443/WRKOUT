@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addDays, diffDays, startOfWeek, weekday } from "../dates";
-import { classifyChanges } from "./changes";
+import { changesOverlap, classifyChanges, mergeChanges, type ChangeOp } from "./changes";
 import { computeCompliance } from "./compliance";
 import { checkOutline, checkWeek } from "./guardrails";
 import { acwr, activityLoad, fitnessSeries } from "./load";
@@ -272,5 +272,39 @@ describe("change scope", () => {
   });
   it("treats big volume changes as major", () => {
     expect(classifyChanges([{ op: "remove", workoutId: "e2" }], current, today).scope).toBe("major");
+  });
+});
+
+describe("merging change proposals", () => {
+  const today = "2026-11-16";
+  const current: PlannedLite[] = [
+    planned({ id: "e1", date: "2026-11-17" }),
+    planned({ id: "k1", date: "2026-11-18", type: "intervals", key: true, title: "Intervals" }),
+    planned({ id: "e2", date: "2026-11-20" }),
+    planned({ id: "old", date: "2026-11-15", status: "completed" }),
+  ];
+  const shorten = (id: string, date: string, sec: number): ChangeOp => ({ op: "modify", workoutId: id, workout: input({ date, plannedDurationSec: sec }) });
+
+  it("sees proposals on the same workout or day as overlapping", () => {
+    expect(changesOverlap([shorten("e1", "2026-11-17", 2400)], [{ op: "remove", workoutId: "e1" }], current)).toBe(true);
+    expect(changesOverlap([{ op: "move", workoutId: "e2", newDate: "2026-11-18" }], [shorten("k1", "2026-11-18", 3000)], current)).toBe(true);
+    expect(changesOverlap([{ op: "add", workout: input({ date: "2026-11-20" }) }], [{ op: "remove", workoutId: "e2" }], current)).toBe(true);
+  });
+
+  it("keeps proposals on different workouts and days apart", () => {
+    expect(changesOverlap([shorten("e1", "2026-11-17", 2400)], [shorten("e2", "2026-11-20", 2400)], current)).toBe(false);
+  });
+
+  it("lets the newer op win where they overlap and keeps the rest", () => {
+    const older = [shorten("e1", "2026-11-17", 2400), shorten("e2", "2026-11-20", 2400)];
+    const newer = [shorten("e1", "2026-11-17", 1800)];
+    const merged = mergeChanges(older, newer, current, today);
+    expect(merged.ops).toEqual([older[1], newer[0]]);
+    expect(merged.keptOlder).toBe(1);
+  });
+
+  it("drops older ops that no longer apply", () => {
+    const older: ChangeOp[] = [{ op: "remove", workoutId: "gone" }, shorten("old", "2026-11-15", 1800)];
+    expect(mergeChanges(older, [shorten("e1", "2026-11-17", 1800)], current, today).keptOlder).toBe(0);
   });
 });

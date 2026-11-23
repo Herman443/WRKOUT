@@ -7,7 +7,7 @@ import { activeSec } from "../training/active-time";
 import { averageIncline, isTreadmill, treadmillCorrection } from "../training/treadmill";
 import { formatDuration, formatPace } from "../training/vdot";
 import { changeSetSchema } from "../training/changes";
-import { getActivePlan, applyOrPropose } from "../plan-store";
+import { getActivePlan, proposeChange } from "../plan-store";
 import { sendPush } from "../push";
 import { runStructured } from "./client";
 import { buildContext } from "./context";
@@ -101,7 +101,8 @@ Automatic plan match: ${a.compliance ? `${a.compliance.score}/100 (volume ${a.co
 }
 
 Judge execution against the intent of the session, not only the numbers, and take readiness data into account.
-Only propose changes to upcoming workouts listed in the context (ids, dates from today on). Prefer small local adjustments; leave the plan alone when it is on track.${active ? "" : "\nThere is no active plan, so return no changes."}`;
+Leave the plan alone by default. One session that went a little better or worse than planned, a slightly high heart rate, or a missed target is normal variation, not a reason to change anything; say it in the analysis instead. Propose a change only when this activity, together with recent sessions or readiness data, shows a clear pattern or a real risk (illness, injury, accumulated fatigue, or sessions that are consistently far too easy or too hard). Every change needs the athlete's approval, so propose only what is worth asking about, and keep it small and local.
+Only change upcoming workouts listed in the context (ids, dates from today on).${active ? "" : "\nThere is no active plan, so return no changes."}`;
 
   const res = await runStructured({
     purpose: "analyze_activity",
@@ -114,7 +115,7 @@ Only propose changes to upcoming workouts listed in the context (ids, dates from
   });
   const data = res.data;
 
-  const change = active && data.changes.ops.length ? await applyOrPropose(active.plan.id, "activity", data.changes) : null;
+  const change = active && data.changes.ops.length ? await proposeChange(active.plan.id, "activity", data.changes) : null;
   await db.insert(analyses).values({
     kind: "activity",
     activityId,
@@ -127,8 +128,7 @@ Only propose changes to upcoming workouts listed in the context (ids, dates from
   });
   await db.update(activities).set({ analysisStatus: "done" }).where(eq(activities.id, activityId));
 
-  const note =
-    change?.status === "applied" ? " Upcoming workouts adjusted." : change?.status === "pending" ? " A plan change needs your OK." : "";
+  const note = change ? " A plan change needs your OK." : "";
   await sendPush({
     title: data.title,
     body: `${data.summary.split(/(?<=\.)\s/)[0]}${note}`,

@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { db } from "@/db";
 import { coachMessages } from "@/db/schema";
-import { applyOrPropose, getActivePlan } from "../plan-store";
+import { proposeChange, getActivePlan } from "../plan-store";
 import { sendPush } from "../push";
 import { changeSetSchema } from "../training/changes";
 import { runStructured } from "./client";
@@ -34,7 +34,7 @@ export async function handleCoachNote(text: string, trigger: "coach_note" | "mis
     maxTokens: 24000,
   });
 
-  const change = active && res.data.changes.ops.length ? await applyOrPropose(active.plan.id, trigger, res.data.changes) : null;
+  const change = active && res.data.changes.ops.length ? await proposeChange(active.plan.id, trigger, res.data.changes) : null;
   await db.insert(coachMessages).values({ role: "coach", content: res.data.reply, changeId: change?.id ?? null });
 
   if (trigger === "missed" || change) {

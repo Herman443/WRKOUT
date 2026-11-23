@@ -1,7 +1,8 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/db", () => ({ db: { select: () => ({ from: () => ({ where: async () => [] }) }) } }));
+const dbRows = vi.hoisted(() => [] as Record<string, unknown>[]);
+vi.mock("@/db", () => ({ db: { select: () => ({ from: () => ({ where: async () => dbRows }) }) } }));
 vi.mock("./env", () => ({ env: {} }));
 vi.mock("./ingest", () => ({
   logUnsyncedTreadmillSessions: vi.fn(),
@@ -11,6 +12,7 @@ vi.mock("./jobs", () => ({ enqueue: vi.fn(), hasOpenJob: vi.fn(), kickWorker: vi
 vi.mock("./plan-store", () => ({ getActivePlan: vi.fn(), getWeeks: vi.fn(), workoutsBetween: vi.fn() }));
 vi.mock("./push", () => ({ sendPush: vi.fn() }));
 
+import { enqueue } from "./jobs";
 import { getKv, setKv } from "./kv";
 import { getActivePlan, getWeeks, workoutsBetween } from "./plan-store";
 import { sendPush } from "./push";
@@ -18,6 +20,7 @@ import { tick } from "./tick";
 
 beforeEach(() => {
   vi.resetAllMocks();
+  dbRows.length = 0;
   vi.mocked(getActivePlan).mockResolvedValue({ plan: { id: "plan", status: "active" } } as Awaited<ReturnType<typeof getActivePlan>>);
   vi.mocked(getWeeks).mockResolvedValue([]);
   vi.mocked(workoutsBetween).mockResolvedValue([
@@ -51,4 +54,45 @@ it("describes tomorrow's rest day when no workouts are planned", async () => {
   await tick(new Date("2026-11-18T18:00:00Z"));
   expect(sendPush).toHaveBeenCalledWith(expect.objectContaining({ title: "Rest day", body: "Nothing planned tomorrow. Recover well." }));
   expect(setKv).toHaveBeenCalledWith("evening_push_date", "2026-11-18");
+});
+
+describe("weekly review", () => {
+  // 2026-11-22 is a Sunday; Oslo is UTC+1 in November.
+  const sunday = (hhmm: string) => new Date(`2026-11-22T${hhmm}:00+01:00`);
+
+  it("waits while Sunday's planned workout is not done", async () => {
+    await tick(sunday("18:30"));
+    expect(enqueue).not.toHaveBeenCalledWith("weekly_review", expect.anything());
+  });
+
+  it("runs once Sunday's workouts are done", async () => {
+    vi.mocked(workoutsBetween).mockResolvedValue([{ id: "run", title: "Long run", status: "completed" }] as Awaited<ReturnType<typeof workoutsBetween>>);
+    await tick(sunday("18:30"));
+    expect(enqueue).toHaveBeenCalledWith("weekly_review", { planId: "plan", week: "2026-11-16" });
+    expect(setKv).toHaveBeenCalledWith("weekly_review_week", "2026-11-16");
+  });
+
+  it("runs at 21:00 even if the workout was not done", async () => {
+    await tick(sunday("21:00"));
+    expect(enqueue).toHaveBeenCalledWith("weekly_review", { planId: "plan", week: "2026-11-16" });
+  });
+
+  it("is redone when an activity from the week arrives after the review", async () => {
+    vi.mocked(getKv).mockImplementation(async (key) =>
+      key === "weekly_review_last" ? { week: "2026-11-16", startedAt: "2026-11-22T20:00:00Z", analysisId: "a", changeId: null } : null,
+    );
+    dbRows.push({ createdAt: new Date("2026-11-22T21:30:00Z"), analysisStatus: "done" });
+    await tick(new Date("2026-11-22T22:30:00Z"));
+    expect(enqueue).toHaveBeenCalledWith("weekly_review", { planId: "plan", week: "2026-11-16" });
+    expect(setKv).toHaveBeenCalledWith("weekly_review_redo_for", new Date("2026-11-22T21:30:00Z").getTime());
+  });
+
+  it("does not redo a review once the following Monday is over", async () => {
+    vi.mocked(getKv).mockImplementation(async (key) =>
+      key === "weekly_review_last" ? { week: "2026-11-16", startedAt: "2026-11-22T20:00:00Z", analysisId: "a", changeId: null } : null,
+    );
+    dbRows.push({ createdAt: new Date("2026-11-24T06:00:00Z"), analysisStatus: "done" });
+    await tick(new Date("2026-11-24T08:00:00Z"));
+    expect(enqueue).not.toHaveBeenCalledWith("weekly_review", expect.anything());
+  });
 });

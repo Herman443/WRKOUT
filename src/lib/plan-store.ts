@@ -3,7 +3,9 @@ import { and, asc, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import { db } from "@/db";
 import {
   activities,
+  analyses,
   athleteProfile,
+  coachMessages,
   goals,
   planChanges,
   plannedWorkouts,
@@ -16,7 +18,7 @@ import { deriveMarkers, type Markers } from "./athlete";
 import { addDays, startOfWeek, todayLocal } from "./dates";
 import { activeSec } from "./training/active-time";
 import { EASY_PACE_WINDOW_DAYS, learnEasyPace } from "./training/easy-pace";
-import { applyOps, classifyChanges, type ChangeOp, type ChangeSet } from "./training/changes";
+import { applyOps, changesOverlap, classifyChanges, mergeChanges, type ChangeOp, type ChangeSet } from "./training/changes";
 import { checkWeek } from "./training/guardrails";
 import { estimateWorkoutLoad } from "./training/load";
 import type { PlannedLite, PlannedWorkoutInput } from "./training/planned";
@@ -196,26 +198,74 @@ export async function applyChangeOps(planId: string, ops: ChangeOp[]) {
 }
 
 /**
- * Applies a coach change set immediately when it is small and safe, otherwise stores it
- * as a pending proposal for the athlete to approve. `alwaysPropose` stores even small sets
- * as proposals.
+ * Stores a coach change set as a pending proposal; nothing changes until the athlete
+ * approves it (decideChange). A proposal still waiting that touches the same workouts or
+ * days is updated instead of adding another: the new ops win where they overlap, and any
+ * further waiting proposals that then overlap are folded in too.
  */
-export async function applyOrPropose(
+export async function proposeChange(
   planId: string,
   trigger: "activity" | "weekly_review" | "coach_note" | "missed",
   changeSet: ChangeSet,
-  opts: { alwaysPropose?: boolean } = {},
 ) {
   if (changeSet.ops.length === 0) return null;
   const today = todayLocal();
   const current = (await workoutsBetween(planId, addDays(today, -7), addDays(today, 120))).map(toLite);
-  const { scope: baseScope, reasons } = classifyChanges(changeSet.ops, current, today);
+
+  const pending = await db
+    .select()
+    .from(planChanges)
+    .where(and(eq(planChanges.planId, planId), eq(planChanges.status, "pending")))
+    .orderBy(asc(planChanges.createdAt));
+  const absorbed: typeof pending = [];
+  let ops = changeSet.ops;
+  const rationales = [changeSet.rationale];
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const p of pending) {
+      if (absorbed.includes(p) || !changesOverlap(p.ops, ops, current)) continue;
+      const merged = mergeChanges(p.ops, ops, current, today);
+      if (merged.keptOlder) rationales.unshift(p.rationale);
+      ops = merged.ops;
+      absorbed.push(p);
+      grew = true;
+    }
+  }
+
+  const { scope, reasons } = await assessChange(ops, current, today);
+  const values = { trigger, scope, rationale: [...new Set(rationales)].join("\n\n"), reasons, ops };
+  if (absorbed.length === 0) {
+    const [change] = await db.insert(planChanges).values({ planId, status: "pending", ...values }).returning();
+    return change;
+  }
+
+  // Keep the oldest proposal's id (analyses and coach messages link to it) and fold the rest into it.
+  const [target, ...rest] = absorbed.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  return db.transaction(async (tx) => {
+    const [change] = await tx
+      .update(planChanges)
+      .set({ ...values, createdAt: new Date() })
+      .where(eq(planChanges.id, target.id))
+      .returning();
+    if (rest.length) {
+      const ids = rest.map((r) => r.id);
+      await tx.update(analyses).set({ changeId: target.id }).where(inArray(analyses.changeId, ids));
+      await tx.update(coachMessages).set({ changeId: target.id }).where(inArray(coachMessages.changeId, ids));
+      await tx.delete(planChanges).where(inArray(planChanges.id, ids));
+    }
+    return change;
+  });
+}
+
+/** Size of a change set, plus the week guardrails it would break. */
+async function assessChange(ops: ChangeOp[], current: PlannedLite[], today: string) {
+  const { scope: baseScope, reasons } = classifyChanges(ops, current, today);
   let scope = baseScope;
 
   const profile = await getProfile();
-  const after = applyOps(current, changeSet.ops);
+  const after = applyOps(current, ops);
   const touched = new Set(
-    changeSet.ops.flatMap((op) => [
+    ops.flatMap((op) => [
       ...("workoutId" in op ? [current.find((w) => w.id === op.workoutId)?.date] : []),
       op.op === "move" ? op.newDate : undefined,
       op.op === "modify" || op.op === "add" ? op.workout.date : undefined,
@@ -233,34 +283,7 @@ export async function applyOrPropose(
       reasons.push(...errors.map((e) => `Check: ${e}`));
     }
   }
-
-  const apply = scope === "minor" && !opts.alwaysPropose;
-  const [change] = await db
-    .insert(planChanges)
-    .values({
-      planId,
-      trigger,
-      scope,
-      status: apply ? "applied" : "pending",
-      rationale: changeSet.rationale,
-      reasons,
-      ops: changeSet.ops,
-      decidedAt: apply ? new Date() : null,
-    })
-    .returning();
-
-  if (apply) {
-    try {
-      await applyChangeOps(planId, changeSet.ops);
-    } catch (e) {
-      await db
-        .update(planChanges)
-        .set({ status: "failed", error: e instanceof Error ? e.message : String(e) })
-        .where(eq(planChanges.id, change.id));
-      return { ...change, status: "failed" as const };
-    }
-  }
-  return change;
+  return { scope, reasons };
 }
 
 export async function decideChange(id: string, approve: boolean) {

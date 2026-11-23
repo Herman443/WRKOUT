@@ -7,7 +7,7 @@ import { activities, analyses } from "@/db/schema";
 import { buildContext, fitnessToday } from "../ai/context";
 import { addDays, todayLocal } from "../dates";
 import { ANALYZE_WITHIN_DAYS, importStravaActivity } from "../ingest";
-import { applyOrPropose, getActivePlan, workoutsBetween } from "../plan-store";
+import { proposeChange, getActivePlan, workoutsBetween } from "../plan-store";
 import { activeSec } from "../training/active-time";
 import { changeSetSchema } from "../training/changes";
 import { sportSchema } from "../training/workout-structure";
@@ -248,7 +248,7 @@ export function createWrkoutMcpServer() {
     async (changeSet) => {
       const active = await getActivePlan();
       if (!active) return text("There is no active plan to change.");
-      const change = await applyOrPropose(active.plan.id, "coach_note", changeSet, { alwaysPropose: true });
+      const change = await proposeChange(active.plan.id, "coach_note", changeSet);
       if (!change) return text("No changes given.");
       return json({
         id: change.id,

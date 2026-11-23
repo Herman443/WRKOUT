@@ -1,7 +1,8 @@
 import "server-only";
-import { and, eq, gte, lt } from "drizzle-orm";
+import { and, eq, gt, gte, lt, lte } from "drizzle-orm";
 import { db } from "@/db";
-import { plannedWorkouts } from "@/db/schema";
+import { activities, plannedWorkouts } from "@/db/schema";
+import type { LastWeeklyReview } from "./ai/review";
 import { addDays, diffDays, localTime, startOfWeek, todayLocal, weekday } from "./dates";
 import { env } from "./env";
 import { backfillDailyHealth, fetchDailyHealth, hasOvernightData, logUnsyncedTreadmillSessions, pollGarmin } from "./ingest";
@@ -83,10 +84,46 @@ export async function tick(now = new Date()) {
     });
   }
 
+  // Sunday's review waits for the day's planned sessions to be done (from 18:00), or runs at
+  // 21:00 regardless, so a late workout is not left out of the summary.
   if (active && weekday(today) === 6 && hour >= 18 && (await getKv<string>("weekly_review_week")) !== startOfWeek(today)) {
     await step("weekly_review", async () => {
+      if (hour < 21) {
+        const left = (await workoutsBetween(active.plan.id, today, today)).filter((w) => w.status === "planned");
+        if (left.length) return `waiting for ${left.map((w) => w.title).join(", ")}`;
+      }
       await setKv("weekly_review_week", startOfWeek(today));
-      await enqueue("weekly_review", { planId: active.plan.id });
+      await enqueue("weekly_review", { planId: active.plan.id, week: startOfWeek(today) });
+    });
+  }
+
+  // An activity from the reviewed week that arrives after the review (a late session, or a
+  // watch that syncs overnight) gets the review redone, until the end of the following Monday.
+  if (active) {
+    await step("weekly_review_redo", async () => {
+      const last = await getKv<LastWeeklyReview>("weekly_review_last");
+      if (!last || today > addDays(last.week, 7)) return null;
+      const late = await db
+        .select({ createdAt: activities.createdAt, analysisStatus: activities.analysisStatus })
+        .from(activities)
+        .where(
+          and(
+            gte(activities.localDate, last.week),
+            lte(activities.localDate, addDays(last.week, 6)),
+            gt(activities.createdAt, new Date(last.startedAt)),
+          ),
+        );
+      // Remember the newest activity a redo was queued for, so a failing redo is not retried forever.
+      const newest = late.reduce((max, a) => Math.max(max, a.createdAt.getTime()), 0);
+      if (late.length === 0 || newest <= ((await getKv<number>("weekly_review_redo_for")) ?? 0)) return null;
+      if (await hasOpenJob("weekly_review")) return null;
+      // Let the new activity's own analysis finish first so the review can draw on it.
+      if (late.some((a) => a.analysisStatus === "pending" || a.analysisStatus === "running") && (await hasOpenJob("analyze_activity"))) {
+        return "waiting for activity analysis";
+      }
+      await setKv("weekly_review_redo_for", newest);
+      await enqueue("weekly_review", { planId: active.plan.id, week: last.week });
+      return `redo for ${late.length} late activit${late.length === 1 ? "y" : "ies"}`;
     });
   }
 

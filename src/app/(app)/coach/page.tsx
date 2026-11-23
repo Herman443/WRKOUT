@@ -162,7 +162,7 @@ function Proposal({ change, byId }: { change: PlanChange; byId: Map<string, Plan
   return (
     <Panel className="mt-6 border border-ink">
       <h2 className="font-medium">Suggested plan change</h2>
-      <p className="mt-1 text-[15px] leading-relaxed">{change.rationale}</p>
+      <p className="mt-1 whitespace-pre-line text-[15px] leading-relaxed">{change.rationale}</p>
       <ul className="mt-3 space-y-1.5 text-[15px]">
         {change.ops.map((op, i) => (
           <li key={i} className="flex gap-2">
