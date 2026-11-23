@@ -31,6 +31,9 @@ const TYPE_LEVEL: Partial<Record<WorkoutType, number>> = {
   brick: 3,
 };
 
+/** Overall intensity of a workout type, 1–5. */
+export const typeLevel = (type: WorkoutType): number => TYPE_LEVEL[type] ?? 2;
+
 export function stepLevel(step: SimpleStep, type: WorkoutType): number {
   if (step.kind === "rest") return 1;
   if (step.target.zone) {

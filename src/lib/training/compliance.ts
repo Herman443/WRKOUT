@@ -8,6 +8,8 @@ export interface Lap {
   avgPower?: number | null;
   /** Treadmill incline, % */
   inclinePct?: number | null;
+  /** FIT lap intensity ("active", "rest", "warmup", "cooldown", "recovery"…); set on laps parsed since the workout card */
+  intensity?: string | null;
 }
 
 export interface ActivityForCompliance {
@@ -27,7 +29,7 @@ export interface Compliance {
   notes: string[];
 }
 
-const EASY_TYPES = new Set(["easy", "recovery", "long", "endurance", "strides"]);
+export const EASY_TYPES: ReadonlySet<string> = new Set(["easy", "recovery", "long", "endurance", "strides"]);
 
 /** 100 inside ±10 %, falling linearly to 0 at 40 % / 160 % of plan. */
 function volumeScore(ratio: number): number {

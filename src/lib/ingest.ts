@@ -59,6 +59,7 @@ async function ingestGarminActivity(summary: GarminActivitySummary): Promise<str
 
   let laps: Activity["laps"] = [];
   let hrSamples: [number, number][] = [];
+  let kmSplits: Activity["laps"] = [];
   let zoneSeconds = mapped.hrZoneSeconds;
   let np = mapped.normalizedPowerW;
   try {
@@ -66,6 +67,7 @@ async function ingestGarminActivity(summary: GarminActivitySummary): Promise<str
     const fit = parseFit(await garmin.downloadActivity(garminId), mapped.sport === "bike" ? markers.zones.bikeHr : markers.zones.runHr);
     laps = fit.laps;
     hrSamples = fit.hrSamples;
+    kmSplits = fit.kmSplits;
     zoneSeconds = fit.hrZoneSeconds ?? zoneSeconds;
     np = np ?? (fit.normalizedPowerW ? Math.round(fit.normalizedPowerW) : null);
   } catch (e) {
@@ -91,6 +93,7 @@ async function ingestGarminActivity(summary: GarminActivitySummary): Promise<str
     normalizedPowerW: np,
     laps,
     hrZoneSeconds: zoneSeconds,
+    extra: kmSplits.length ? { ...mapped.extra, kmSplits } : mapped.extra,
     load: load.value,
     loadMethod: load.method,
   };

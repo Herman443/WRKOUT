@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { PaceProfile } from "@/components/pace-profile";
 import { RecordedRuns } from "@/components/recorded-runs";
+import { ShareCard } from "@/components/share-card";
 import { SubmitButton } from "@/components/submit-button";
 import { TreadmillCorrection } from "@/components/treadmill-correction";
 import { Field, Panel, Section, Skeleton, Stat, inputClass } from "@/components/ui";
@@ -14,8 +15,10 @@ import { activities, analyses, planChanges, plannedWorkouts } from "@/db/schema"
 import { requireSession } from "@/lib/auth";
 import { formatDay } from "@/lib/dates";
 import { activeSec } from "@/lib/training/active-time";
+import { typeLevel } from "@/lib/training/intensity";
 import { averageIncline, formatKmh, isTreadmill, paceTrusted } from "@/lib/training/treadmill";
 import { formatDuration, formatPace } from "@/lib/training/vdot";
+import type { WorkoutType } from "@/lib/training/workout-structure";
 import { saveFeedback } from "../../actions";
 
 export default function ActivityPage({ params }: PageProps<"/activities/[id]">) {
@@ -92,6 +95,15 @@ async function ActivityView({ params }: Pick<PageProps<"/activities/[id]">, "par
       </div>
 
       {a.sport === "run" && <PaceProfile laps={a.laps} estimated={guessed} />}
+      {a.sport === "run" && (a.distanceM ?? 0) >= 1000 && (
+        <ShareCard
+          activityId={a.id}
+          filename={`wrkout-${a.localDate}.png`}
+          version={`${a.distanceM ?? 0}-${a.plannedWorkoutId ?? ""}-${a.laps.length}`}
+          defaultTitle={planned?.title ?? a.name}
+          level={planned ? typeLevel(planned.type as WorkoutType) : 2}
+        />
+      )}
       {otherRuns.length > 0 && (
         <Section title="Other runs that day">
           <RecordedRuns runs={otherRuns} />
