@@ -8,6 +8,8 @@ import { CARD_FORMATS, DEFAULT_CARD_STYLE, type CardPart, type CardStyle } from 
 
 // The shareable workout card: split bars on an intensity-coloured background. Satori renders
 // it, so styles are inline and every element with several children is a flex box.
+// Two layouts: the lowkey "compact" one (Strava's landscape feed crop, square) and the
+// "full" one with stats (portrait posts and stories).
 
 export interface CardData {
   title: string;
@@ -89,22 +91,23 @@ const fonts = Promise.all([
 ]);
 
 const PAD = 60;
-const PANEL_PAD = 60;
-/** Chart height per format with every part shown; the panel's spare room goes above it. */
-const CHART_H: Record<CardStyle["format"], number> = { post: 430, story: 960, square: 220 };
-/** Roughly the height each hideable part takes, handed to the chart when it is hidden. */
-const PART_H: Partial<Record<CardPart, number>> = { subtitle: 52, verdict: 88, labels: 48, stats: 190 };
-const HEADER_H = 94;
-/** A one-line title at full size, the layout the chart heights assume */
-const ONE_LINE_TITLE_H = 84;
-/** Room above the tallest bar for a miss marker */
-const MARKER_ROOM = 64;
 const LABEL_MAX_LAPS = 10;
+/** Tallest a chart may be, as a share of its width, so bars never look stretched */
+const MAX_CHART_RATIO = { full: 0.55, compact: 0.62 };
+/** Shortest, so they never look squashed either */
+const MIN_CHART_RATIO = 0.3;
 
 function alpha(hex: string, a: number): string {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
 }
+
+function isLight(hex: string): boolean {
+  const n = parseInt(hex.slice(1), 16);
+  return 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 160;
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 /** Bar height (0–1) from speed, with a floor so small differences still show. */
 function heightScale(report: SplitReport) {
@@ -124,9 +127,22 @@ function heightScale(report: SplitReport) {
   };
 }
 
-function Arrow({ up, color }: { up: boolean; color: string }) {
+/** Title size and the height its lines take (Archivo ExtraBold runs ~0.56 em a character). */
+function titleMetrics(title: string, contentW: number, sizes: [number, number, number]) {
+  const size = title.length > 34 ? sizes[2] : title.length > 20 ? sizes[1] : sizes[0];
+  const lines = Math.max(1, Math.ceil((title.length * size * 0.56) / contentW));
+  return { size, height: lines * Math.round(size * 1.05) };
+}
+
+function background(p: Palette, style: CardStyle) {
+  return style.background === "flat"
+    ? { backgroundColor: p.flat }
+    : { backgroundImage: `linear-gradient(135deg, ${p.from} 0%, ${p.to} 100%)` };
+}
+
+function Arrow({ up, color, size }: { up: boolean; color: string; size: number }) {
   return (
-    <svg width="28" height="28" viewBox="0 0 24 24">
+    <svg width={size} height={size} viewBox="0 0 24 24">
       <path
         d={up ? "M12 19V5M5 12l7-7 7 7" : "M12 5v14M5 12l7 7 7-7"}
         stroke={color}
@@ -153,56 +169,255 @@ function Stat({ value, unit, label, fg }: { value: string; unit?: string; label:
   );
 }
 
-function Brand() {
+function Brand({ size = 30 }: { size?: number }) {
+  const h = Math.round(size * 0.8);
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 12, background: INK, color: WHITE, borderRadius: 12, padding: "10px 18px" }}>
-      <div style={{ display: "flex", alignItems: "flex-end", gap: 3, height: 24 }}>
+      <div style={{ display: "flex", alignItems: "flex-end", gap: 3, height: h }}>
         {[
           [ZONE[1], 0.4],
           [ZONE[2], 0.6],
           [ZONE[4], 0.9],
           [ZONE[5], 1],
-        ].map(([c, h], i) => (
-          <div key={i} style={{ width: 6, height: 24 * (h as number), background: c as string, borderRadius: 2 }} />
+        ].map(([c, f], i) => (
+          <div key={i} style={{ width: 6, height: h * (f as number), background: c as string, borderRadius: 2 }} />
         ))}
       </div>
-      <span style={{ fontSize: 30, fontWeight: 800, letterSpacing: 1 }}>WRKOUT</span>
+      <span style={{ fontSize: size, fontWeight: 800, letterSpacing: 1 }}>WRKOUT</span>
     </div>
   );
 }
 
-function Card({ d, style }: { d: CardData; style: CardStyle }) {
-  const p = palette(style.theme, d.level);
-  const { fg } = p;
-  const { width, height: cardHeight } = CARD_FORMATS[style.format];
-  const shown = (part: CardPart) => !style.hide.includes(part);
-  const showHeader = shown("brand") || shown("date");
-  const title = style.title || d.title;
-  const titleSize = title.length > 34 ? 56 : title.length > 20 ? 66 : 80;
-  const contentW = width - 2 * PAD - 2 * PANEL_PAD;
-  /** A title that wraps takes its extra lines from the chart (Archivo ExtraBold runs ~0.56 em a character). */
-  const titleLines = Math.ceil((title.length * titleSize * 0.56) / contentW);
-  const chartH =
-    CHART_H[style.format] -
-    Math.max(0, titleLines * Math.round(titleSize * 1.05) - ONE_LINE_TITLE_H) +
-    style.hide.reduce((sum, part) => sum + (PART_H[part] ?? 0), 0) +
-    (showHeader ? 0 : HEADER_H);
-  const judged = shown("verdict");
+/** Splits shown with a pace label: the reps on interval sessions, else every lap if they fit. */
+function labelPlan(report: SplitReport, hidden: boolean) {
+  const repsOnly = report.splits.some((s) => s.role === "rest");
+  const labelled = report.splits.filter((s) => !repsOnly || s.role === "work").length;
+  return { repsOnly, show: !hidden && labelled <= LABEL_MAX_LAPS };
+}
+
+function Chart({
+  d,
+  p,
+  style,
+  width,
+  height: chartH,
+  inBarLabels,
+}: {
+  d: CardData;
+  p: Palette;
+  style: CardStyle;
+  width: number;
+  height: number;
+  /** Lowkey cards print the pace inside the bars instead of under them */
+  inBarLabels: boolean;
+}) {
   const { report } = d;
   const splits = report.splits;
+  const shown = (part: CardPart) => !style.hide.includes(part);
+  const judged = shown("verdict");
   const height = heightScale(report);
-  const barArea = chartH - MARKER_ROOM;
+  const marker = inBarLabels ? 42 : 48;
+  /** Room above the tallest bar for a miss marker */
+  const barArea = chartH - marker - 16;
   const n = splits.length;
-  const gap = n > 20 ? 6 : n > 12 ? 10 : 16;
+  const gap = n > 20 ? 6 : n > 12 ? 10 : 14;
   const radius = style.bars === "square" ? 0 : n > 20 ? 6 : 14;
   const totalSec = splits.reduce((s, x) => s + x.durationSec, 0) || 1;
-  // Interval sessions label the reps only, so their recoveries leave room for the text.
-  const repsOnly = splits.some((s) => s.role === "rest");
-  const labelled = splits.filter((s) => !repsOnly || s.role === "work").length;
-  const showLabels = shown("labels") && labelled <= LABEL_MAX_LAPS;
+  const labels = labelPlan(report, !inBarLabels || !shown("labels"));
   const band = shown("band") && report.band && report.paceChecked ? report.band : null;
   /** The band as judged, with the tolerance, so a bar inside it is a hit */
   const drawnBand = band ? [band[0] - TOLERANCE_SEC, band[1] + TOLERANCE_SEC] : null;
+  const onBar = isLight(p.bar) ? alpha(INK, 0.6) : alpha(WHITE, 0.9);
+
+  return (
+    <div style={{ display: "flex", position: "relative", width, height: chartH }}>
+      {drawnBand && (
+        <div
+          style={{
+            position: "absolute",
+            left: -16,
+            right: -16,
+            bottom: height(drawnBand[1]) * barArea,
+            height: Math.max(6, (height(drawnBand[0]) - height(drawnBand[1])) * barArea),
+            background: alpha(p.line, 0.12),
+            borderTop: `3px dashed ${alpha(p.line, 0.55)}`,
+            borderBottom: `3px dashed ${alpha(p.line, 0.55)}`,
+          }}
+        />
+      )}
+      <div style={{ display: "flex", alignItems: "flex-end", gap, width, height: chartH }}>
+        {splits.map((s, i) => {
+          const miss = judged && (s.verdict === "fast" || s.verdict === "slow");
+          const stub = s.role === "rest" || s.distanceM < MIN_JUDGED_M;
+          const fill = stub ? 0.32 : miss ? 0.5 : p.bar === WHITE ? 0.86 : 1;
+          const barH = height(s.paceSec) * barArea;
+          const barW = (width * s.durationSec) / totalSec;
+          /** Archivo Narrow digits run ~0.5 em, so "4:03" needs about 2.2 em plus a little air */
+          const labelSize = Math.min(28, Math.floor((barW - 8) / 2.3));
+          const label = labels.show && !stub && s.paceSec && barH >= 56 && labelSize >= 18 ? formatPace(s.paceSec) : null;
+          return (
+            <div
+              key={i}
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "flex-end",
+                flexGrow: s.durationSec,
+                flexBasis: 0,
+                minWidth: 6,
+                height: chartH,
+              }}
+            >
+              {miss && (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    width: marker,
+                    height: marker,
+                    marginBottom: 10,
+                    borderRadius: marker / 2,
+                    background: p.chipBg,
+                  }}
+                >
+                  <Arrow up={s.verdict === "fast"} color={p.chipFg} size={Math.round(marker * 0.58)} />
+                </div>
+              )}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "flex-end",
+                  justifyContent: "center",
+                  width: "100%",
+                  height: barH,
+                  paddingBottom: label ? 14 : 0,
+                  background: alpha(p.bar, fill),
+                  borderRadius: radius,
+                  fontFamily: "Archivo Narrow",
+                  fontWeight: 700,
+                  fontSize: labelSize,
+                  color: onBar,
+                }}
+              >
+                {label}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The lowkey card, sized for Strava's feed: a panel inset from the sides that runs off the
+ * bottom edge, the title and one line of context, the pace printed inside the bars.
+ */
+function CompactCard({ d, style }: { d: CardData; style: CardStyle }) {
+  const p = palette(style.theme, d.level);
+  const { fg } = p;
+  const { width, height: cardH } = CARD_FORMATS[style.format];
+  const shown = (part: CardPart) => !style.hide.includes(part);
+  const showHeader = shown("brand") || shown("date");
+  const inset = Math.round(width * 0.07);
+  const panelPad = 48;
+  const contentW = width - 2 * PAD - 2 * inset - 2 * panelPad;
+  const title = style.title || d.title;
+  const t = titleMetrics(title, contentW, [64, 56, 48]);
+  const context = [shown("subtitle") ? d.subtitle : null, shown("verdict") ? d.verdict : null].filter(Boolean).join(" · ");
+  const stats = shown("stats")
+    ? [
+        d.distanceM ? `${(d.distanceM / 1000).toFixed(2)} km` : null,
+        formatDuration(d.activeSec),
+        d.paceSec ? `${formatPace(d.paceSec)} /km` : null,
+        d.avgHr && shown("hr") ? `${d.avgHr} bpm` : null,
+      ].filter(Boolean)
+    : [];
+  const bottomGap = 44;
+  const available =
+    cardH -
+    PAD -
+    (showHeader ? 64 + 32 : 0) -
+    panelPad -
+    t.height -
+    (context ? 12 + 38 : 0) -
+    (stats.length ? 10 + 36 : 0) -
+    32 -
+    bottomGap;
+  const chartH = Math.round(clamp(available, MIN_CHART_RATIO * contentW, MAX_CHART_RATIO.compact * contentW));
+  // Past a comfortable gap above the bars, half of the spare room moves above the title.
+  const topExtra = Math.max(0, Math.round((available - chartH - 120) / 2));
+
+  return (
+    <div
+      style={{
+        width,
+        height: cardH,
+        display: "flex",
+        flexDirection: "column",
+        padding: `${PAD}px ${PAD}px 0`,
+        ...background(p, style),
+        color: fg,
+        fontFamily: "Archivo",
+      }}
+    >
+      {showHeader && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", height: 64, marginBottom: 32 }}>
+          {shown("brand") ? <Brand size={28} /> : <div />}
+          {shown("date") && <span style={{ fontSize: 28, fontWeight: 600, color: alpha(fg, 0.85) }}>{d.date}</span>}
+        </div>
+      )}
+      <div
+        style={{
+          flexGrow: 1,
+          display: "flex",
+          flexDirection: "column",
+          margin: `0 ${inset}px`,
+          padding: `${panelPad + topExtra}px ${panelPad}px 0`,
+          borderRadius: "40px 40px 0 0",
+          background: p.panel,
+          borderTop: `2px solid ${p.panelBorder}`,
+          borderLeft: `2px solid ${p.panelBorder}`,
+          borderRight: `2px solid ${p.panelBorder}`,
+          boxShadow: p.shadow,
+        }}
+      >
+        <span style={{ fontSize: t.size, fontWeight: 800, lineHeight: 1.05, letterSpacing: -0.5 }}>{title}</span>
+        {context && <span style={{ fontSize: 30, marginTop: 12, lineHeight: 1.25, color: alpha(fg, 0.78) }}>{context}</span>}
+        {stats.length > 0 && (
+          <div style={{ display: "flex", gap: 28, fontSize: 28, fontWeight: 600, marginTop: 10, color: alpha(fg, 0.85) }}>
+            {stats.map((s) => (
+              <span key={s}>{s}</span>
+            ))}
+          </div>
+        )}
+        <div style={{ flexGrow: 1, minHeight: 32 }} />
+        <Chart d={d} p={p} style={style} width={contentW} height={chartH} inBarLabels />
+        <div style={{ height: bottomGap, flexShrink: 0 }} />
+      </div>
+    </div>
+  );
+}
+
+/** The full card for posts and stories: big title, verdict chip, labelled splits, stats. */
+function FullCard({ d, style }: { d: CardData; style: CardStyle }) {
+  const p = palette(style.theme, d.level);
+  const { fg } = p;
+  const { width, height: cardH } = CARD_FORMATS[style.format];
+  const shown = (part: CardPart) => !style.hide.includes(part);
+  const showHeader = shown("brand") || shown("date");
+  const panelPad = 60;
+  const contentW = width - 2 * PAD - 2 * panelPad;
+  const title = style.title || d.title;
+  const t = titleMetrics(title, contentW, [80, 66, 56]);
+  const { report } = d;
+  const splits = report.splits;
+  const labels = labelPlan(report, !shown("labels"));
+  const band = shown("band") && report.band && report.paceChecked ? report.band : null;
+  const totalSec = splits.reduce((s, x) => s + x.durationSec, 0) || 1;
+  const gap = splits.length > 20 ? 6 : splits.length > 12 ? 10 : 14;
   const workPaces = splits
     .filter((s) => s.role === "work" && s.paceSec && s.distanceM >= MIN_JUDGED_M)
     .map((s) => s.paceSec!);
@@ -215,17 +430,27 @@ function Card({ d, style }: { d: CardData; style: CardStyle }) {
     d.avgHr && shown("hr") ? <Stat key="h" value={String(d.avgHr)} unit="bpm" label="Heart rate" fg={fg} /> : null,
   ].filter(Boolean);
 
+  const others =
+    t.height +
+    (shown("subtitle") ? 52 : 0) +
+    (shown("verdict") && d.verdict ? 88 : 0) +
+    (labels.show ? 48 : 0) +
+    46 +
+    (shown("stats") ? 176 : 0);
+  const available = cardH - 2 * PAD - (showHeader ? 94 : 0) - 2 * panelPad - others - 40;
+  const chartH = Math.round(clamp(available, MIN_CHART_RATIO * contentW, MAX_CHART_RATIO.full * contentW));
+  // A tall card with room to spare floats the panel in the middle rather than padding it out.
+  const float = available - chartH > 160;
+
   return (
     <div
       style={{
         width,
-        height: cardHeight,
+        height: cardH,
         display: "flex",
         flexDirection: "column",
         padding: PAD,
-        ...(style.background === "flat"
-          ? { backgroundColor: p.flat }
-          : { backgroundImage: `linear-gradient(135deg, ${p.from} 0%, ${p.to} 100%)` }),
+        ...background(p, style),
         color: fg,
         fontFamily: "Archivo",
       }}
@@ -236,123 +461,75 @@ function Card({ d, style }: { d: CardData; style: CardStyle }) {
           {shown("date") && <span style={{ fontSize: 30, fontWeight: 600, color: alpha(fg, 0.85) }}>{d.date}</span>}
         </div>
       )}
+      <div style={{ flexGrow: 1, display: "flex", flexDirection: "column", justifyContent: "center" }}>
+        <div
+          style={{
+            ...(float ? {} : { flexGrow: 1 }),
+            display: "flex",
+            flexDirection: "column",
+            padding: panelPad,
+            borderRadius: 48,
+            background: p.panel,
+            border: `2px solid ${p.panelBorder}`,
+            boxShadow: p.shadow,
+          }}
+        >
+          <span style={{ fontSize: t.size, fontWeight: 800, lineHeight: 1.05, letterSpacing: -1 }}>{title}</span>
+          {shown("subtitle") && <span style={{ fontSize: 38, marginTop: 14, color: alpha(fg, 0.78) }}>{d.subtitle}</span>}
+          {shown("verdict") && d.verdict && (
+            <div style={{ display: "flex", marginTop: 28 }}>
+              <span style={{ fontSize: 30, fontWeight: 600, background: p.chipBg, color: p.chipFg, borderRadius: 999, padding: "12px 26px" }}>
+                {d.verdict}
+              </span>
+            </div>
+          )}
 
-      <div
-        style={{
-          flexGrow: 1,
-          display: "flex",
-          flexDirection: "column",
-          padding: PANEL_PAD,
-          borderRadius: 48,
-          background: p.panel,
-          border: `2px solid ${p.panelBorder}`,
-          boxShadow: p.shadow,
-        }}
-      >
-        <span style={{ fontSize: titleSize, fontWeight: 800, lineHeight: 1.05, letterSpacing: -1 }}>{title}</span>
-        {shown("subtitle") && <span style={{ fontSize: 38, marginTop: 14, color: alpha(fg, 0.78) }}>{d.subtitle}</span>}
-        {shown("verdict") && d.verdict && (
-          <div style={{ display: "flex", marginTop: 28 }}>
-            <span style={{ fontSize: 30, fontWeight: 600, background: p.chipBg, color: p.chipFg, borderRadius: 999, padding: "12px 26px" }}>
-              {d.verdict}
+          <div style={float ? { height: 40 } : { flexGrow: 1, minHeight: 40 }} />
+          <Chart d={d} p={p} style={style} width={contentW} height={chartH} inBarLabels={false} />
+
+          {labels.show && (
+            <div style={{ display: "flex", gap, width: contentW, marginTop: 14 }}>
+              {splits.map((s, i) => {
+                const show = labels.repsOnly ? s.role === "work" : (contentW * s.durationSec) / totalSec >= 70;
+                return (
+                  <div
+                    key={i}
+                    style={{
+                      display: "flex",
+                      justifyContent: "center",
+                      flexGrow: s.durationSec,
+                      flexBasis: 0,
+                      minWidth: 6,
+                      fontFamily: "Archivo Narrow",
+                      fontWeight: 700,
+                      fontSize: 28,
+                      color: alpha(fg, s.role === "rest" ? 0.5 : 0.9),
+                    }}
+                  >
+                    {show && s.paceSec && s.distanceM >= MIN_JUDGED_M ? formatPace(s.paceSec) : ""}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div style={{ display: "flex", justifyContent: "space-between", marginTop: 18, fontSize: 24, color: alpha(fg, 0.75) }}>
+            <span>
+              {band ? `Target ${formatPace(band[0])}–${formatPace(band[1])} /km` : `${splits.length} ${splits.length === 1 ? "split" : "splits"}`}
             </span>
+            {fastest !== null && slowest !== null && (
+              <span>
+                {formatPace(fastest) === formatPace(slowest)
+                  ? `${formatPace(fastest)} /km`
+                  : `${formatPace(fastest)}–${formatPace(slowest)} /km`}
+              </span>
+            )}
           </div>
-        )}
 
-        <div style={{ flexGrow: 1 }} />
-
-        <div style={{ display: "flex", position: "relative", width: contentW, height: chartH }}>
-          {drawnBand && (
-            <div
-              style={{
-                position: "absolute",
-                left: -16,
-                right: -16,
-                bottom: height(drawnBand[1]) * barArea,
-                height: Math.max(6, (height(drawnBand[0]) - height(drawnBand[1])) * barArea),
-                background: alpha(p.line, 0.12),
-                borderTop: `3px dashed ${alpha(p.line, 0.55)}`,
-                borderBottom: `3px dashed ${alpha(p.line, 0.55)}`,
-              }}
-            />
-          )}
-          <div style={{ display: "flex", alignItems: "flex-end", gap, width: contentW, height: chartH }}>
-            {splits.map((s, i) => {
-              const miss = judged && (s.verdict === "fast" || s.verdict === "slow");
-              const fill = s.role === "rest" || s.distanceM < MIN_JUDGED_M ? 0.32 : miss ? 0.5 : p.bar === WHITE ? 0.86 : 1;
-              return (
-                <div
-                  key={i}
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    justifyContent: "flex-end",
-                    flexGrow: s.durationSec,
-                    flexBasis: 0,
-                    minWidth: 6,
-                    height: chartH,
-                  }}
-                >
-                  {miss && (
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        width: 48,
-                        height: 48,
-                        marginBottom: 10,
-                        borderRadius: 24,
-                        background: p.chipBg,
-                      }}
-                    >
-                      <Arrow up={s.verdict === "fast"} color={p.chipFg} />
-                    </div>
-                  )}
-                  <div style={{ width: "100%", height: height(s.paceSec) * barArea, background: alpha(p.bar, fill), borderRadius: radius }} />
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {showLabels && (
-          <div style={{ display: "flex", gap, width: contentW, marginTop: 14 }}>
-            {splits.map((s, i) => {
-              const show = repsOnly ? s.role === "work" : (contentW * s.durationSec) / totalSec >= 70;
-              return (
-                <div
-                  key={i}
-                  style={{
-                    display: "flex",
-                    justifyContent: "center",
-                    flexGrow: s.durationSec,
-                    flexBasis: 0,
-                    minWidth: 6,
-                    fontFamily: "Archivo Narrow",
-                    fontWeight: 700,
-                    fontSize: 28,
-                    color: alpha(fg, s.role === "rest" ? 0.5 : 0.9),
-                  }}
-                >
-                  {show && s.paceSec && s.distanceM >= MIN_JUDGED_M ? formatPace(s.paceSec) : ""}
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        <div style={{ display: "flex", justifyContent: "space-between", marginTop: 18, fontSize: 24, color: alpha(fg, 0.75) }}>
-          <span>{band ? `Target ${formatPace(band[0])}–${formatPace(band[1])} /km` : `${n} ${n === 1 ? "split" : "splits"}`}</span>
-          {fastest !== null && slowest !== null && (
-            <span>{formatPace(fastest) === formatPace(slowest) ? `${formatPace(fastest)} /km` : `${formatPace(fastest)}–${formatPace(slowest)} /km`}</span>
+          {shown("stats") && (
+            <div style={{ display: "flex", marginTop: 40, paddingTop: 36, borderTop: `2px solid ${alpha(fg, 0.22)}` }}>{stats}</div>
           )}
         </div>
-
-        {shown("stats") && (
-          <div style={{ display: "flex", marginTop: 40, paddingTop: 36, borderTop: `2px solid ${alpha(fg, 0.22)}` }}>{stats}</div>
-        )}
       </div>
     </div>
   );
@@ -360,10 +537,11 @@ function Card({ d, style }: { d: CardData; style: CardStyle }) {
 
 export async function renderWorkoutCard(data: CardData, style: CardStyle = DEFAULT_CARD_STYLE): Promise<ImageResponse> {
   const [regular, semibold, extrabold, narrow] = await fonts;
-  const { width, height } = CARD_FORMATS[style.format];
-  return new ImageResponse(<Card d={data} style={style} />, {
-    width,
-    height,
+  const format = CARD_FORMATS[style.format];
+  const card = format.layout === "compact" ? <CompactCard d={data} style={style} /> : <FullCard d={data} style={style} />;
+  return new ImageResponse(card, {
+    width: format.width,
+    height: format.height,
     fonts: [
       { name: "Archivo", data: regular, weight: 400, style: "normal" },
       { name: "Archivo", data: semibold, weight: 600, style: "normal" },

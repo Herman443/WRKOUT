@@ -16,6 +16,6 @@ describe("card style", () => {
 
   it("falls back to defaults for junk values", () => {
     const style = cardStyleFromParams(new URLSearchParams("theme=neon&format=poster&hide=hr,nope&title=" + "x".repeat(80)));
-    expect(style).toMatchObject({ theme: "auto", format: "post", hide: ["hr"], title: "" });
+    expect(style).toMatchObject({ theme: "auto", format: "strava", hide: ["hr"], title: "" });
   });
 });

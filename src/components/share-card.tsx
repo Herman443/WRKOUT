@@ -17,7 +17,8 @@ import {
 // share sheet opens straight from it (iOS drops the user gesture during a download).
 // Style choices, except the title, are remembered as the starting point for the next card.
 
-const STORAGE_KEY = "wrkout:card-style";
+// v2: Strava became the default format, and older saved styles all say "post".
+const STORAGE_KEY = "wrkout:card-style:v2";
 
 const THEME_SWATCH: Record<Exclude<CardTheme, "auto">, { label: string; className: string }> = {
   z1: { label: "Recovery blue", className: "bg-z1" },
@@ -30,6 +31,7 @@ const THEME_SWATCH: Record<Exclude<CardTheme, "auto">, { label: string; classNam
 };
 const LEVEL_SWATCH = ["", "bg-z1", "bg-z2", "bg-z3", "bg-z4", "bg-z5"];
 const ASPECT: Record<CardStyle["format"], string> = {
+  strava: "aspect-[120/87] max-w-md",
   post: "aspect-[4/5] max-w-sm",
   story: "aspect-[9/16] max-w-[17rem]",
   square: "aspect-square max-w-sm",

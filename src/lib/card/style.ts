@@ -6,10 +6,15 @@ import { z } from "zod";
 export const CARD_THEMES = ["auto", "z1", "z2", "z3", "z4", "z5", "ink", "fog"] as const;
 export type CardTheme = (typeof CARD_THEMES)[number];
 
+/**
+ * "strava" matches the landscape crop Strava's feed gives activity media (about 1.38:1, the
+ * size partner cards show at). "compact" is the lowkey layout; "full" adds the stats block.
+ */
 export const CARD_FORMATS = {
-  post: { width: 1080, height: 1350, label: "Post" },
-  story: { width: 1080, height: 1920, label: "Story" },
-  square: { width: 1080, height: 1080, label: "Square" },
+  strava: { width: 1200, height: 870, label: "Strava", layout: "compact" },
+  post: { width: 1080, height: 1350, label: "Post", layout: "full" },
+  story: { width: 1080, height: 1920, label: "Story", layout: "full" },
+  square: { width: 1080, height: 1080, label: "Square", layout: "compact" },
 } as const;
 export type CardFormat = keyof typeof CARD_FORMATS;
 
@@ -30,7 +35,7 @@ const partNames = Object.keys(CARD_PARTS) as [CardPart, ...CardPart[]];
 
 export const cardStyleSchema = z.object({
   theme: z.enum(CARD_THEMES).catch("auto"),
-  format: z.enum(["post", "story", "square"]).catch("post"),
+  format: z.enum(["strava", "post", "story", "square"]).catch("strava"),
   background: z.enum(["gradient", "flat"]).catch("gradient"),
   bars: z.enum(["round", "square"]).catch("round"),
   /** Replaces the workout title; empty keeps it */
@@ -41,7 +46,7 @@ export type CardStyle = z.infer<typeof cardStyleSchema>;
 
 export const DEFAULT_CARD_STYLE: CardStyle = {
   theme: "auto",
-  format: "post",
+  format: "strava",
   background: "gradient",
   bars: "round",
   title: "",
