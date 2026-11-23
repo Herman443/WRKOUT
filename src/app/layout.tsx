@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Archivo } from "next/font/google";
+import { Suspense } from "react";
+import { NavTrail } from "@/components/nav-trail";
 import { ServiceWorker } from "@/components/service-worker";
 import "./globals.css";
 
@@ -32,6 +34,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full">
         {children}
         <ServiceWorker />
+        <Suspense>
+          <NavTrail />
+        </Suspense>
       </body>
     </html>
   );
