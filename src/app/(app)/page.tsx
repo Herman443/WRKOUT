@@ -1,7 +1,7 @@
-import { and, asc, between, desc, eq, gt, inArray, lte } from "drizzle-orm";
+import { and, asc, between, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import Link from "next/link";
 import { cache, Suspense, type ReactNode } from "react";
-import { DaySelection } from "@/components/day-selection";
+import { BackToToday, DaySelection } from "@/components/day-selection";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { PaceProfile } from "@/components/pace-profile";
 import { SubmitButton } from "@/components/submit-button";
@@ -49,7 +49,17 @@ async function Today() {
   ]);
   const dateLine = formatDay(today, { weekday: "long", day: "numeric", month: "long" });
   const hasCompletedRun = runs.some((run) => run.localDate === today);
-  const daySessions = (workouts: Parameters<typeof WeekStrip>[0]["workouts"], surface?: RunSurface, selectedDate = today) => {
+  type Workouts = Parameters<typeof WeekStrip>[0]["workouts"];
+  const nextWorkoutCard = (next: Workouts[number], surface?: RunSurface) => (
+    <article className="session-feature mt-4">
+      <p className="text-sm text-muted">Next workout, {formatDay(next.date)}</p>
+      <Link href={`/workout/${next.id}`}>
+        <h1 className="text-[30px] leading-tight font-semibold tracking-tight">{next.title}</h1>
+      </Link>
+      <WorkoutHero workout={next} surface={surface} />
+    </article>
+  );
+  const daySessions = (workouts: Workouts, surface?: RunSurface, selectedDate = today, upcoming: Workouts = []) => {
     const dayRuns = runs.filter((run) => run.localDate === selectedDate);
     const hasCompletedRun = dayRuns.length > 0;
     const dayWorkouts = workouts.filter((workout) =>
@@ -59,6 +69,10 @@ async function Today() {
     const title = dayWorkouts.length ? "Sessions" : hasCompletedRun
       ? selectedDate === today ? "Completed today" : "Completed sessions"
       : "Rest day";
+    // On a rest day, point ahead to the next session still to do.
+    const next = title === "Rest day"
+      ? upcoming.find((w) => w.date > selectedDate && w.date >= today)
+      : undefined;
     return (
       <section className="mt-1">
         <h1 className="text-lg font-semibold">{title}</h1>
@@ -91,20 +105,21 @@ async function Today() {
             </Link>
           ))}
         </div>
+        {next && nextWorkoutCard(next, surface)}
       </section>
     );
   };
   const completedRunHero = hasCompletedRun ? daySessions([]) : null;
   const days = dateRange(weekStart, weekEnd);
-  const dayOptions = (workouts: Parameters<typeof WeekStrip>[0]["workouts"], surface?: RunSurface, readiness?: ReactNode) =>
+  const dayOptions = (workouts: Workouts, surface?: RunSurface, readiness?: ReactNode, upcoming: Workouts = []) =>
     Object.fromEntries(days.map((date) => [date, <div key={date}>
       <div className="flex items-start justify-between gap-4">
         <p className="text-sm text-muted">{formatDay(date, { weekday: "long", day: "numeric", month: "long" })}</p>
-        {date === today && readiness}
+        {date === today ? readiness : <BackToToday />}
       </div>
-      {daySessions(workouts, surface, date)}
+      {daySessions(workouts, surface, date, upcoming)}
     </div>]));
-  const weekOverview = (workouts: Parameters<typeof WeekStrip>[0]["workouts"]) => (
+  const weekOverview = (workouts: Workouts) => (
     <Section title="This week" action={active && <TextLink href="/plan">Full plan</TextLink>}>
       <WeekStrip weekStart={weekStart} today={today} selectedDate={today} workouts={workouts} runs={runs} />
     </Section>
@@ -157,21 +172,22 @@ async function Today() {
     );
   }
 
-  const [week, surface, [next]] = await Promise.all([
+  const [week, surface, upcoming] = await Promise.all([
     workoutsBetween(plan.id, weekStart, weekEnd),
     getKv<RunSurface>("run_surface").then((s) => s ?? "outdoor"),
     db.select().from(plannedWorkouts).where(and(
-      eq(plannedWorkouts.planId, plan.id), gt(plannedWorkouts.date, today),
-      lte(plannedWorkouts.date, goal.eventDate), eq(plannedWorkouts.status, "planned"), eq(plannedWorkouts.sport, "run"),
-    )).orderBy(asc(plannedWorkouts.date), asc(plannedWorkouts.createdAt)).limit(1),
+      eq(plannedWorkouts.planId, plan.id), gte(plannedWorkouts.date, today),
+      lte(plannedWorkouts.date, goal.eventDate), eq(plannedWorkouts.status, "planned"),
+    )).orderBy(asc(plannedWorkouts.date), asc(plannedWorkouts.createdAt)).limit(30),
   ]);
+  const next = upcoming.find((w) => w.date > today);
   const todays = week.filter((w) => w.date === today && w.status !== "skipped");
   const main = hasCompletedRun ? undefined : todays.find((w) => w.status === "planned" && w.sport === "run");
   const otherWorkouts = todays.filter((w) => w.id !== main?.id && (!hasCompletedRun || w.status !== "completed" || w.sport !== "run"));
 
   return (
     <>
-      <DaySelection days={dayOptions(week, surface, <Suspense><TodayReadiness today={today} /></Suspense>)}>
+      <DaySelection days={dayOptions(week, surface, <Suspense><TodayReadiness today={today} /></Suspense>, upcoming)}>
         <div className="flex items-start justify-between gap-4">
           <p className="text-sm text-muted">{dateLine}</p>
           {<Suspense><TodayReadiness today={today} /></Suspense>}
@@ -190,15 +206,7 @@ async function Today() {
               </StartTreadmill>
             </div>
           </article>
-        ) : next ? (
-          <article className="session-feature mt-4">
-            <p className="text-sm text-muted">Next run, {formatDay(next.date)}</p>
-            <Link href={`/workout/${next.id}`}>
-              <h1 className="text-[30px] leading-tight font-semibold tracking-tight">{next.title}</h1>
-            </Link>
-            <WorkoutHero workout={next} surface={surface} />
-          </article>
-        ) : (
+        ) : next ? nextWorkoutCard(next, surface) : (
           <h1 className="mt-1 text-[30px] leading-tight font-semibold tracking-tight">{todays.length ? "Today’s sessions" : "Rest day"}</h1>
         ))}
         {otherWorkouts.length > 0 && (
