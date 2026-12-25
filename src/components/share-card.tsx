@@ -12,6 +12,7 @@ import {
   type CardStyle,
   type CardTheme,
 } from "@/lib/card/style";
+import type { CardMetric } from "@/lib/card/metric";
 
 // The workout card with its style editor. The PNG is fetched ahead of the tap, so the
 // share sheet opens straight from it (iOS drops the user gesture during a download).
@@ -29,6 +30,7 @@ const THEME_SWATCH: Record<Exclude<CardTheme, "auto">, { label: string; classNam
   ink: { label: "Dark", className: "bg-[#14231d]" },
   fog: { label: "Light", className: "bg-[#eef1ee] border border-line" },
 };
+const SPLIT_LABELS: Record<CardMetric, string> = { pace: "Split paces", swim: "Split paces", speed: "Split speeds", hr: "Split heart rate" };
 const LEVEL_SWATCH = ["", "bg-z1", "bg-z2", "bg-z3", "bg-z4", "bg-z5"];
 const ASPECT: Record<CardStyle["format"], string> = {
   strava: "aspect-[120/87] max-w-md",
@@ -83,6 +85,8 @@ export function ShareCard({
   version,
   defaultTitle,
   level,
+  metric,
+  judged,
 }: {
   activityId: string;
   filename: string;
@@ -90,6 +94,10 @@ export function ShareCard({
   defaultTitle: string;
   /** Intensity level 1–5 of the workout, for the "auto" colour swatch */
   level: number;
+  /** What the bars show, see card/metric.ts */
+  metric: CardMetric;
+  /** Planned, so the card can say whether it went to plan */
+  judged: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -150,6 +158,13 @@ export function ShareCard({
     }
   }
 
+  /** Hit/miss needs a plan to judge against, the target band a planned pace. */
+  function applies(part: CardPart) {
+    if (part === "verdict") return judged;
+    if (part === "band") return judged && metric === "pace";
+    return true;
+  }
+
   function togglePart(part: CardPart) {
     update({ hide: style.hide.includes(part) ? style.hide.filter((p) => p !== part) : [...style.hide, part] });
   }
@@ -185,7 +200,7 @@ export function ShareCard({
         // eslint-disable-next-line @next/next/no-img-element -- a blob URL, not an optimisable image
         <img
           src={image.url}
-          alt="Workout card with the split paces"
+          alt={`Workout card with the ${SPLIT_LABELS[metric].toLowerCase()}`}
           className={`w-full rounded-2xl shadow-sm transition-opacity ${ASPECT[style.format]} ${loading ? "opacity-60" : ""}`}
         />
       ) : (
@@ -289,7 +304,7 @@ export function ShareCard({
           <div>
             <span className="text-sm text-muted">Show</span>
             <div className="mt-2 flex flex-wrap gap-2">
-              {(Object.keys(CARD_PARTS) as CardPart[]).map((part) => {
+              {(Object.keys(CARD_PARTS) as CardPart[]).filter(applies).map((part) => {
                 const on = !style.hide.includes(part);
                 return (
                   <button
@@ -299,7 +314,7 @@ export function ShareCard({
                     onClick={() => togglePart(part)}
                     className={`rounded-full px-3 py-1.5 text-sm ${on ? "bg-ink text-fog" : "border border-line text-muted line-through"}`}
                   >
-                    {CARD_PARTS[part]}
+                    {part === "labels" ? SPLIT_LABELS[metric] : CARD_PARTS[part]}
                   </button>
                 );
               })}

@@ -13,6 +13,7 @@ import { Field, Panel, Section, Skeleton, Stat, inputClass } from "@/components/
 import { db } from "@/db";
 import { activities, analyses, planChanges, plannedWorkouts } from "@/db/schema";
 import { requireSession } from "@/lib/auth";
+import { canDrawCard, cardMetric } from "@/lib/card/metric";
 import { formatDay } from "@/lib/dates";
 import { activeSec } from "@/lib/training/active-time";
 import { typeLevel } from "@/lib/training/intensity";
@@ -95,13 +96,15 @@ async function ActivityView({ params }: Pick<PageProps<"/activities/[id]">, "par
       </div>
 
       {a.sport === "run" && <PaceProfile laps={a.laps} estimated={guessed} />}
-      {a.sport === "run" && (a.distanceM ?? 0) >= 1000 && (
+      {canDrawCard(a) && (
         <ShareCard
           activityId={a.id}
           filename={`wrkout-${a.localDate}.png`}
           version={`${a.distanceM ?? 0}-${a.plannedWorkoutId ?? ""}-${a.laps.length}`}
           defaultTitle={planned?.title ?? a.name}
           level={planned ? typeLevel(planned.type as WorkoutType) : 2}
+          metric={cardMetric(a.sport, a.distanceM)}
+          judged={!!planned}
         />
       )}
       {otherRuns.length > 0 && (

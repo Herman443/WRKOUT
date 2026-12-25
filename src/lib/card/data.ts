@@ -8,10 +8,16 @@ import { toLite } from "@/lib/plan-store";
 import { activeSec } from "@/lib/training/active-time";
 import type { Lap } from "@/lib/training/compliance";
 import { typeLevel } from "@/lib/training/intensity";
-import { cardLaps, splitVerdicts, storedKmSplits, verdictLine } from "@/lib/training/splits";
+import { cardLaps, groupSplits, splitVerdicts, storedKmSplits, verdictLine } from "@/lib/training/splits";
 import { isTreadmill, paceTrusted } from "@/lib/training/treadmill";
 import type { WorkoutType } from "@/lib/training/workout-structure";
+import { cardMetric } from "./metric";
 import type { CardData } from "./render";
+
+/** What a session is called after its sport, for "Easy run" → "Easy ride". */
+const SPORT_NOUN: Record<string, string> = { run: "run", bike: "ride", swim: "swim", strength: "strength session", other: "session" };
+/** Garmin activity types seen under "other". */
+const OTHER_NOUN: Record<string, string> = { walking: "walk", hiking: "hike", casual_walking: "walk", speed_walking: "walk" };
 
 const TYPE_LABEL: Partial<Record<WorkoutType, string>> = {
   easy: "Easy run",
@@ -58,19 +64,32 @@ export async function loadCardData(id: string, { persist = true } = {}): Promise
     : [];
   const planned = row ? toLite(row) : null;
 
-  const treadmill = isTreadmill(a.subSport);
+  const metric = cardMetric(a.sport, a.distanceM);
+  const treadmill = a.sport === "run" && isTreadmill(a.subSport);
   const trusted = paceTrusted(a);
-  const km = (!treadmill && a.sport === "run" && (storedKmSplits(a.extra) ?? (await backfillKmSplits(a, persist)))) || null;
+  // Runs and rides are read by the kilometre (rides grouped into longer pieces); swims and
+  // sessions without a distance by their laps.
+  const byKm = !treadmill && (a.sport === "run" || a.sport === "bike") && metric !== "hr";
+  const stored = byKm ? (storedKmSplits(a.extra) ?? (await backfillKmSplits(a, persist))) : null;
+  const km = stored && a.sport === "bike" ? groupSplits(stored) : stored;
   const laps = cardLaps(planned, { laps: a.laps, treadmill, paceTrusted: trusted }, km);
   const report = splitVerdicts(planned, { sport: a.sport, laps, hrZoneSeconds: a.hrZoneSeconds }, { paceTrusted: trusted });
 
   const runSec = activeSec(a);
   const distKm = a.distanceM ? a.distanceM / 1000 : null;
-  const subtitle = planned
+  // "other" says what it was from Garmin's type: "walking" → "walk".
+  const otherType = a.sport === "other" && a.subSport ? (OTHER_NOUN[a.subSport] ?? a.subSport.replace(/_/g, " ")) : null;
+  const noun = otherType || (SPORT_NOUN[a.sport] ?? a.sport);
+  const typeLabel = planned
     ? (TYPE_LABEL[planned.type] ?? planned.type.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()))
+    : null;
+  const subtitle = typeLabel
+    ? a.sport === "run"
+      ? typeLabel
+      : typeLabel.replace(/ run\b/, ` ${noun}`)
     : distKm
-      ? `${distKm.toFixed(1)} km ${a.sport === "run" ? "run" : a.sport}`
-      : a.sport;
+      ? `${distKm.toFixed(1)} km ${noun}`
+      : noun.replace(/^./, (c) => c.toUpperCase());
 
   return {
     activity: a,
@@ -81,8 +100,10 @@ export async function loadCardData(id: string, { persist = true } = {}): Promise
       level: planned ? typeLevel(planned.type) : 2,
       distanceM: trusted ? a.distanceM : null,
       activeSec: runSec,
-      paceSec: trusted && distKm && a.sport === "run" ? runSec / distKm : null,
+      paceSec: trusted && distKm && metric !== "hr" ? runSec / distKm : null,
       avgHr: a.avgHr,
+      powerW: a.sport === "bike" ? (a.avgPowerW ?? null) : null,
+      metric,
       report,
       verdict: verdictLine(report, { paceTrusted: trusted }),
     },

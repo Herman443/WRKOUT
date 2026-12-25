@@ -84,6 +84,28 @@ export function perKm(laps: Lap[], every = 1000): Lap[] {
 }
 
 /**
+ * Consecutive splits joined into groups of the smallest size from `sizes` that leaves at
+ * most `maxBars` (ride kilometres into 5 or 10 km pieces). The last group may be shorter.
+ */
+export function groupSplits(laps: Lap[], maxBars = 25, sizes = [1, 2, 5, 10, 20, 50]): Lap[] {
+  const size = sizes.find((n) => Math.ceil(laps.length / n) <= maxBars) ?? sizes[sizes.length - 1];
+  if (size <= 1) return laps;
+  const out: Lap[] = [];
+  for (let i = 0; i < laps.length; i += size) {
+    const group = laps.slice(i, i + size);
+    const durationSec = group.reduce((s, l) => s + l.durationSec, 0);
+    const hrSec = group.reduce((s, l) => s + (l.avgHr ? l.durationSec : 0), 0);
+    const hrSum = group.reduce((s, l) => s + (l.avgHr ? l.avgHr * l.durationSec : 0), 0);
+    out.push({
+      durationSec,
+      distanceM: group.reduce((s, l) => s + l.distanceM, 0),
+      avgHr: hrSec > 0 ? Math.round(hrSum / hrSec) : null,
+    });
+  }
+  return out;
+}
+
+/**
  * Which laps the card draws. Quality sessions keep the watch's laps (one per workout step);
  * everything else gets kilometre splits, the way runners read an easy run. Treadmill splits
  * come from the laps, as only those are rescaled when the belt speeds are entered; while

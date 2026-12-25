@@ -2,8 +2,9 @@ import "server-only";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ImageResponse } from "next/og";
-import { MIN_JUDGED_M, TOLERANCE_SEC, type SplitReport } from "@/lib/training/splits";
+import { MIN_JUDGED_M, TOLERANCE_SEC, type Split, type SplitReport } from "@/lib/training/splits";
 import { formatDuration, formatPace } from "@/lib/training/vdot";
+import { formatMetric, METRIC_NAME, METRIC_UNIT, splitValue, type CardMetric } from "./metric";
 import { CARD_FORMATS, DEFAULT_CARD_STYLE, type CardPart, type CardStyle } from "./style";
 
 // The shareable workout card: split bars on an intensity-coloured background. Satori renders
@@ -21,6 +22,10 @@ export interface CardData {
   activeSec: number;
   paceSec: number | null;
   avgHr: number | null;
+  /** Average power, rides only */
+  powerW: number | null;
+  /** What the bars and split labels show (see card/metric.ts) */
+  metric: CardMetric;
   report: SplitReport;
   verdict: string | null;
 }
@@ -109,22 +114,44 @@ function isLight(hex: string): boolean {
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-/** Bar height (0–1) from speed, with a floor so small differences still show. */
-function heightScale(report: SplitReport) {
-  const speeds = report.splits
-    .filter((s) => s.role === "work" && s.paceSec && s.distanceM >= MIN_JUDGED_M)
-    .map((s) => 1000 / s.paceSec!);
+/** A split too short to judge, or a recovery: drawn faint and without a label. */
+function isStub(metric: CardMetric, s: Split): boolean {
+  return s.role === "rest" || (metric === "hr" ? s.durationSec < 30 : s.distanceM < MIN_JUDGED_M);
+}
+
+/**
+ * Bar height (0–1) from a split's value (speed, or heart rate), with a floor so small
+ * differences still show. Takes the value, see splitValue.
+ */
+function heightScale(report: SplitReport, metric: CardMetric) {
+  const values = report.splits
+    .filter((s) => s.role === "work" && !isStub(metric, s))
+    .map((s) => splitValue(metric, s))
+    .filter((v): v is number => v !== null);
   if (report.band && report.paceChecked)
-    speeds.push(1000 / (report.band[0] - TOLERANCE_SEC), 1000 / (report.band[1] + TOLERANCE_SEC));
-  if (!speeds.length) return () => 0.6;
-  const max = Math.max(...speeds);
-  const min = Math.min(...speeds);
+    values.push(1000 / (report.band[0] - TOLERANCE_SEC), 1000 / (report.band[1] + TOLERANCE_SEC));
+  if (!values.length) return () => 0.6;
+  const max = Math.max(...values);
+  const min = Math.min(...values);
   const floor = max > min ? min - (max - min) * 0.35 : min * 0.9;
-  return (paceSec: number | null) => {
-    if (!paceSec) return 0.08;
-    const h = 0.22 + (0.78 * (1000 / paceSec - floor)) / (max - floor);
+  return (value: number | null) => {
+    if (!value) return 0.08;
+    const h = 0.22 + (0.78 * (value - floor)) / (max - floor);
     return Math.max(0.08, Math.min(1, h));
   };
+}
+
+/** "4:03–4:20 /km", "28.4–33.1 km/h": the spread of the work splits, slow to fast for speed. */
+function workRange(d: CardData): string | null {
+  const values = d.report.splits
+    .filter((s) => s.role === "work" && !isStub(d.metric, s))
+    .map((s) => ({ v: splitValue(d.metric, s), s }))
+    .filter((x): x is { v: number; s: Split } => x.v !== null)
+    .sort((a, b) => (d.metric === "speed" || d.metric === "hr" ? a.v - b.v : b.v - a.v));
+  if (!values.length) return null;
+  const lo = formatMetric(d.metric, values[0].s);
+  const hi = formatMetric(d.metric, values[values.length - 1].s);
+  return `${lo === hi ? lo : `${lo}–${hi}`} ${METRIC_UNIT[d.metric]}`;
 }
 
 /** Title size and the height its lines take (Archivo ExtraBold runs ~0.56 em a character). */
@@ -215,7 +242,7 @@ function Chart({
   const splits = report.splits;
   const shown = (part: CardPart) => !style.hide.includes(part);
   const judged = shown("verdict");
-  const height = heightScale(report);
+  const height = heightScale(report, d.metric);
   const marker = inBarLabels ? 42 : 48;
   /** Room above the tallest bar for a miss marker */
   const barArea = chartH - marker - 16;
@@ -237,8 +264,8 @@ function Chart({
             position: "absolute",
             left: -16,
             right: -16,
-            bottom: height(drawnBand[1]) * barArea,
-            height: Math.max(6, (height(drawnBand[0]) - height(drawnBand[1])) * barArea),
+            bottom: height(1000 / drawnBand[1]) * barArea,
+            height: Math.max(6, (height(1000 / drawnBand[0]) - height(1000 / drawnBand[1])) * barArea),
             background: alpha(p.line, 0.12),
             borderTop: `3px dashed ${alpha(p.line, 0.55)}`,
             borderBottom: `3px dashed ${alpha(p.line, 0.55)}`,
@@ -248,13 +275,14 @@ function Chart({
       <div style={{ display: "flex", alignItems: "flex-end", gap, width, height: chartH }}>
         {splits.map((s, i) => {
           const miss = judged && (s.verdict === "fast" || s.verdict === "slow");
-          const stub = s.role === "rest" || s.distanceM < MIN_JUDGED_M;
+          const stub = isStub(d.metric, s);
           const fill = stub ? 0.32 : miss ? 0.5 : p.bar === WHITE ? 0.86 : 1;
-          const barH = height(s.paceSec) * barArea;
+          const value = formatMetric(d.metric, s);
+          const barH = height(splitValue(d.metric, s)) * barArea;
           const barW = (width * s.durationSec) / totalSec;
           /** Archivo Narrow digits run ~0.5 em, so "4:03" needs about 2.2 em plus a little air */
           const labelSize = Math.min(28, Math.floor((barW - 8) / 2.3));
-          const label = labels.show && !stub && s.paceSec && barH >= 56 && labelSize >= 18 ? formatPace(s.paceSec) : null;
+          const label = labels.show && !stub && value && barH >= 56 && labelSize >= 18 ? value : null;
           return (
             <div
               key={i}
@@ -331,7 +359,8 @@ function CompactCard({ d, style }: { d: CardData; style: CardStyle }) {
     ? [
         d.distanceM ? `${(d.distanceM / 1000).toFixed(2)} km` : null,
         formatDuration(d.activeSec),
-        d.paceSec ? `${formatPace(d.paceSec)} /km` : null,
+        d.paceSec ? `${formatMetric(d.metric, { paceSec: d.paceSec, avgHr: null })} ${METRIC_UNIT[d.metric]}` : null,
+        d.powerW ? `${d.powerW} W` : null,
         d.avgHr && shown("hr") ? `${d.avgHr} bpm` : null,
       ].filter(Boolean)
     : [];
@@ -418,17 +447,18 @@ function FullCard({ d, style }: { d: CardData; style: CardStyle }) {
   const band = shown("band") && report.band && report.paceChecked ? report.band : null;
   const totalSec = splits.reduce((s, x) => s + x.durationSec, 0) || 1;
   const gap = splits.length > 20 ? 6 : splits.length > 12 ? 10 : 14;
-  const workPaces = splits
-    .filter((s) => s.role === "work" && s.paceSec && s.distanceM >= MIN_JUDGED_M)
-    .map((s) => s.paceSec!);
-  const fastest = workPaces.length ? Math.min(...workPaces) : null;
-  const slowest = workPaces.length ? Math.max(...workPaces) : null;
+  const range = workRange(d);
+  const average = d.paceSec ? formatMetric(d.metric, { paceSec: d.paceSec, avgHr: null }) : null;
   const stats = [
     d.distanceM ? <Stat key="d" value={(d.distanceM / 1000).toFixed(2)} unit="km" label="Distance" fg={fg} /> : null,
     <Stat key="t" value={formatDuration(d.activeSec)} label="Time" fg={fg} />,
-    d.paceSec ? <Stat key="p" value={formatPace(d.paceSec)} unit="/km" label="Pace" fg={fg} /> : null,
+    average ? <Stat key="p" value={average} unit={METRIC_UNIT[d.metric]} label={METRIC_NAME[d.metric]} fg={fg} /> : null,
+    d.powerW ? <Stat key="w" value={String(d.powerW)} unit="W" label="Power" fg={fg} /> : null,
     d.avgHr && shown("hr") ? <Stat key="h" value={String(d.avgHr)} unit="bpm" label="Heart rate" fg={fg} /> : null,
-  ].filter(Boolean);
+  ]
+    .filter(Boolean)
+    // Four fit across the card; a ride with power drops the heart rate.
+    .slice(0, 4);
 
   const others =
     t.height +
@@ -506,7 +536,7 @@ function FullCard({ d, style }: { d: CardData; style: CardStyle }) {
                       color: alpha(fg, s.role === "rest" ? 0.5 : 0.9),
                     }}
                   >
-                    {show && s.paceSec && s.distanceM >= MIN_JUDGED_M ? formatPace(s.paceSec) : ""}
+                    {show && (d.metric === "hr" ? s.durationSec >= 30 : s.distanceM >= MIN_JUDGED_M) ? (formatMetric(d.metric, s) ?? "") : ""}
                   </div>
                 );
               })}
@@ -517,13 +547,7 @@ function FullCard({ d, style }: { d: CardData; style: CardStyle }) {
             <span>
               {band ? `Target ${formatPace(band[0])}–${formatPace(band[1])} /km` : `${splits.length} ${splits.length === 1 ? "split" : "splits"}`}
             </span>
-            {fastest !== null && slowest !== null && (
-              <span>
-                {formatPace(fastest) === formatPace(slowest)
-                  ? `${formatPace(fastest)} /km`
-                  : `${formatPace(fastest)}–${formatPace(slowest)} /km`}
-              </span>
-            )}
+            {range && <span>{range}</span>}
           </div>
 
           {shown("stats") && (
