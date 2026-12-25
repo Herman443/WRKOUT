@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { db } from "@/db";
 import { coachMessages } from "@/db/schema";
-import { proposeChange, getActivePlan } from "../plan-store";
+import { applyRequestedChange, getActivePlan, proposeChange } from "../plan-store";
 import { sendPush } from "../push";
 import { changeSetSchema } from "../training/changes";
 import { runStructured } from "./client";
@@ -11,6 +11,11 @@ import { buildContext } from "./context";
 const replySchema = z.object({
   reply: z.string().describe("Your answer to the athlete, 1-5 sentences"),
   changes: changeSetSchema.describe("Edits to upcoming workouts that the message calls for; empty ops if none"),
+  requested: z
+    .boolean()
+    .describe(
+      "True only when the athlete explicitly asked for this change and the ops do just what they asked; it is then applied right away without asking for their OK. False for anything you suggest yourself or that goes beyond their request.",
+    ),
 });
 
 /**
@@ -34,7 +39,13 @@ export async function handleCoachNote(text: string, trigger: "coach_note" | "mis
     maxTokens: 24000,
   });
 
-  const change = active && res.data.changes.ops.length ? await proposeChange(active.plan.id, trigger, res.data.changes) : null;
+  const { changes, requested } = res.data;
+  const change =
+    active && changes.ops.length
+      ? trigger === "coach_note" && requested
+        ? await applyRequestedChange(active.plan.id, trigger, changes)
+        : await proposeChange(active.plan.id, trigger, changes)
+      : null;
   await db.insert(coachMessages).values({ role: "coach", content: res.data.reply, changeId: change?.id ?? null });
 
   if (trigger === "missed" || change) {

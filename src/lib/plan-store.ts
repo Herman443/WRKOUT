@@ -257,6 +257,49 @@ export async function proposeChange(
   });
 }
 
+/**
+ * Applies a change the athlete asked for and the coach agreed to, without waiting for
+ * approval. Waiting proposals lose the ops that touch the same workouts or days (the
+ * athlete's request wins), and one left with nothing is dropped, so nothing else is
+ * applied along with it.
+ */
+export async function applyRequestedChange(
+  planId: string,
+  trigger: "coach_note",
+  changeSet: ChangeSet,
+) {
+  if (changeSet.ops.length === 0) return null;
+  const today = todayLocal();
+  const window = () => workoutsBetween(planId, addDays(today, -7), addDays(today, 120)).then((rows) => rows.map(toLite));
+  const before = await window();
+
+  const { scope, reasons } = await assessChange(changeSet.ops, before, today);
+  const [created] = await db
+    .insert(planChanges)
+    .values({ planId, trigger, scope, status: "pending", rationale: changeSet.rationale, reasons, ops: changeSet.ops })
+    .returning();
+  await decideChange(created.id, true);
+  const [change] = await db.select().from(planChanges).where(eq(planChanges.id, created.id));
+  if (change.status !== "applied") return change;
+
+  const pending = await db
+    .select()
+    .from(planChanges)
+    .where(and(eq(planChanges.planId, planId), eq(planChanges.status, "pending")));
+  const after = await window();
+  for (const p of pending) {
+    if (!changesOverlap(p.ops, changeSet.ops, before)) continue;
+    const merged = mergeChanges(p.ops, changeSet.ops, before, today);
+    const kept = merged.ops.slice(0, merged.keptOlder);
+    if (kept.length === 0) {
+      await db.update(planChanges).set({ status: "rejected", decidedAt: new Date() }).where(eq(planChanges.id, p.id));
+    } else {
+      await db.update(planChanges).set({ ops: kept, ...(await assessChange(kept, after, today)) }).where(eq(planChanges.id, p.id));
+    }
+  }
+  return change;
+}
+
 /** Size of a change set, plus the week guardrails it would break. */
 async function assessChange(ops: ChangeOp[], current: PlannedLite[], today: string) {
   const { scope: baseScope, reasons } = classifyChanges(ops, current, today);

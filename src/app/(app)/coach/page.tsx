@@ -1,6 +1,7 @@
 import { desc, eq, inArray } from "drizzle-orm";
 import { Suspense } from "react";
 import { AutoRefresh } from "@/components/auto-refresh";
+import { CoachThread } from "@/components/coach-thread";
 import { DeleteCoachMessage } from "@/components/delete-coach-message";
 import { SubmitButton } from "@/components/submit-button";
 import { PageTitle, Panel, Section, Skeleton, TextLink, inputClass } from "@/components/ui";
@@ -90,18 +91,22 @@ async function Coach() {
         {thread.length === 0 && (
           <p className="text-muted">Tell your coach about soreness, travel, a bad night or a great day. Plan changes follow from what you say.</p>
         )}
-        <ol className="space-y-3">
-          {thread.map((m) => (
-            <li key={m.id} className={m.role === "user" ? "ml-10" : "mr-6"}>
-              <div
-                className={`rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed ${m.role === "user" ? "bg-ink text-fog" : "bg-paper"}`}
-              >
-                {m.content}
-              </div>
-              <DeleteCoachMessage id={m.id} />
-            </li>
-          ))}
-        </ol>
+        {thread.length > 0 && (
+          <CoachThread newestId={thread[thread.length - 1].id}>
+            <ol className="space-y-3">
+              {thread.map((m) => (
+                <li key={m.id} className={m.role === "user" ? "ml-10" : "mr-6"}>
+                  <div
+                    className={`rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed ${m.role === "user" ? "bg-ink text-fog" : "bg-paper"}`}
+                  >
+                    {m.content}
+                  </div>
+                  <DeleteCoachMessage id={m.id} />
+                </li>
+              ))}
+            </ol>
+          </CoachThread>
+        )}
         {thinking && (
           <p className="mt-3 text-sm text-muted">
             Your coach is working on it…
