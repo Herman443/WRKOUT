@@ -28,22 +28,27 @@ export function CoachThread({ newestId, children }: { newestId: string; children
   const box = useRef<HTMLDivElement>(null);
   const shownNewest = useRef<string | null>(null);
 
+  // Runs on first render, on every new message, and each time the page is shown again: Next
+  // keeps pages you navigate away from mounted but hidden (display: none), which resets the
+  // box to the top, and re-runs layout effects when it reveals them.
   useLayoutEffect(() => {
     const el = box.current;
-    if (!el || shownNewest.current === newestId) return;
-    const saved = shownNewest.current === null ? readSaved() : null;
+    if (!el) return;
+    const newMessage = shownNewest.current !== null && shownNewest.current !== newestId;
+    shownNewest.current = newestId;
+    const saved = newMessage ? null : readSaved();
     if (saved) {
       el.scrollTop = saved.top;
     } else {
       localStorage.removeItem(STORAGE_KEY);
       el.scrollTop = el.scrollHeight;
     }
-    shownNewest.current = newestId;
   }, [newestId]);
 
   const onScroll = () => {
     const el = box.current;
-    if (!el) return;
+    // Hiding the page resets the scroll; that is not you scrolling.
+    if (!el || el.clientHeight === 0) return;
     if (el.scrollHeight - el.scrollTop - el.clientHeight <= AT_END_PX) {
       localStorage.removeItem(STORAGE_KEY);
       return;
