@@ -28,7 +28,6 @@ import { getKv, setKv } from "@/lib/kv";
 import { enqueue, kickWorker } from "@/lib/jobs";
 import { decideChange, getActivePlan } from "@/lib/plan-store";
 import { sendPush } from "@/lib/push";
-import { disconnectStravaMcp } from "@/lib/strava/mcp-auth";
 import type { Lap } from "@/lib/training/compliance";
 import {
   climbM,
@@ -381,12 +380,6 @@ export async function finishTreadmillSession(input: z.input<typeof finishedSessi
   });
   revalidatePath("/", "layout");
   return { activityId };
-}
-
-export async function disconnectStrava() {
-  await requireSession();
-  await disconnectStravaMcp();
-  revalidatePath("/settings");
 }
 
 export async function syncNow() {

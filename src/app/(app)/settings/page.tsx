@@ -12,10 +12,9 @@ import { formatDay, todayLocal } from "@/lib/dates";
 import { env } from "@/lib/env";
 import { getKv } from "@/lib/kv";
 import { getActivePlan, getMarkers, getProfile } from "@/lib/plan-store";
-import { stravaMcpStatus } from "@/lib/strava/mcp-auth";
 import { EASY_PACE_WINDOW_DAYS, MIN_RUNS, MIN_SAMPLE_SEC } from "@/lib/training/easy-pace";
 import { formatPace } from "@/lib/training/vdot";
-import { disconnectStrava, saveProfile, syncNow } from "../actions";
+import { saveProfile, syncNow } from "../actions";
 
 export default function SettingsPage({ searchParams }: PageProps<"/settings">) {
   return (
@@ -29,10 +28,9 @@ async function Settings({ searchParams }: Pick<PageProps<"/settings">, "searchPa
   await requireSession();
   const params = await searchParams;
   const monthStart = new Date(`${todayLocal().slice(0, 7)}-01T00:00:00Z`);
-  const [profile, active, strava, lastPoll, [usage]] = await Promise.all([
+  const [profile, active, lastPoll, [usage]] = await Promise.all([
     getProfile(),
     getActivePlan(),
-    stravaMcpStatus(),
     getKv<{ at: number }>("garmin_last_poll"),
     db
       .select({ cost: sql<number>`coalesce(sum(${aiCalls.costUsd}), 0)`, calls: sql<number>`count(*)` })
@@ -42,7 +40,6 @@ async function Settings({ searchParams }: Pick<PageProps<"/settings">, "searchPa
   const m = await getMarkers(profile);
   const garminConfigured = !!process.env.GARMIN_API_KEY;
   const keyExpires = process.env.GARMIN_API_KEY_EXPIRES;
-  const message = typeof params.message === "string" ? params.message : null;
   const connectorUrl = env.mcpSecret ? `${env.appUrl}/api/mcp/${env.mcpSecret}` : null;
 
   return (
@@ -93,38 +90,12 @@ async function Settings({ searchParams }: Pick<PageProps<"/settings">, "searchPa
           </Panel>
           <Panel>
             <div className="flex items-baseline justify-between gap-3">
-              <h3 className="font-medium">Strava, through Claude</h3>
-              <span className={`text-sm ${strava.connected ? "text-good" : "text-muted"}`}>{strava.connected ? "Connected" : "Not connected"}</span>
-            </div>
-            <p className="mt-1 text-sm text-muted">
-              Lets the coach look up your Strava history through Strava&apos;s official MCP server. Needs a Strava subscription.
-              Strava currently only accepts its approved assistants, so this is likely to fail; use the Claude app connector
-              below instead.
-            </p>
-            {params.strava === "connected" && <p className="mt-1 text-sm text-good">Strava connected.</p>}
-            {params.strava === "error" && <p className="mt-1 text-sm text-z5">Strava connection failed: {message}</p>}
-            {strava.lastError && <p className="mt-1 text-sm text-warn">Last error: {strava.lastError}</p>}
-            <div className="mt-3">
-              {strava.connected ? (
-                <form action={disconnectStrava}>
-                  <SubmitButton variant="quiet">Disconnect</SubmitButton>
-                </form>
-              ) : (
-                <a href="/api/strava/mcp/connect" className="inline-block rounded-xl bg-ink px-4 py-2.5 text-sm font-medium text-fog">
-                  Connect Strava
-                </a>
-              )}
-            </div>
-          </Panel>
-          <Panel>
-            <div className="flex items-baseline justify-between gap-3">
               <h3 className="font-medium">Claude app connector</h3>
               <span className={`text-sm ${connectorUrl ? "text-good" : "text-muted"}`}>{connectorUrl ? "On" : "Off"}</span>
             </div>
             <p className="mt-1 text-sm text-muted">
-              Talk to Claude about your training with both WRKOUT and Strava. In Claude, add a custom connector with this
-              URL, and add Strava&apos;s connector too. Claude can read your plan and analyses, import your Strava sessions,
-              and propose changes, which you approve here.
+              Talk to Claude about your training. In Claude, add a custom connector with this URL. Claude can read your
+              plan and analyses and propose changes, which you approve here.
             </p>
             {connectorUrl ? (
               <>

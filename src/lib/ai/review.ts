@@ -70,8 +70,7 @@ export async function weeklyReview(week?: string): Promise<number[]> {
   const redo = previous?.week === weekStart ? previous : null;
 
   const task = `Review the athlete's training week from ${weekStart} to ${addDays(weekStart, 6)}: what was planned against what was done, load and readiness trends, and how they are tracking toward the goal.
-Then adjust next week's workouts if needed (ids from the context, dates after today). If the week's results clearly show fitness has moved (for example a threshold set run comfortably faster than target, or a power test), propose updated markers; otherwise leave markerUpdates empty.
-You may check Strava for activities that are missing from the list or for longer-term comparisons.${
+Then adjust next week's workouts if needed (ids from the context, dates after today). If the week's results clearly show fitness has moved (for example a threshold set run comfortably faster than target, or a power test), propose updated markers; otherwise leave markerUpdates empty.${
     redo
       ? `
 This replaces an earlier review of the same week that was written before the athlete's latest activity arrived. Next week's plan may already include adjustments from that review, so only change what the new activity calls for.`
@@ -84,7 +83,6 @@ This replaces an earlier review of the same week that was written before the ath
     task,
     schema: reviewSchema,
     effort: "high",
-    useStrava: true,
     maxTokens: 32000,
   });
   const data = res.data;

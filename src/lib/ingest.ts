@@ -1,6 +1,5 @@
 import "server-only";
-import { and, between, desc, eq, gte, isNull, lt } from "drizzle-orm";
-import { z } from "zod";
+import { and, between, eq, gte, isNull, lt } from "drizzle-orm";
 import { db } from "@/db";
 import {
   activities,
@@ -24,7 +23,6 @@ import { activityLoad } from "./training/load";
 import { matchActivity } from "./training/matching";
 import { climbM, equivalentFlatDistance, isTreadmill, paceTrusted, treadmillCorrection, type TreadmillCorrection } from "./training/treadmill";
 import { lapsFromSegments, overlapShare, withHeartRate, type Segment } from "./training/treadmill-live";
-import { sportSchema } from "./training/workout-structure";
 
 // Activities only get an automatic AI analysis when they are this recent; older ones
 // (first sync, backfill) are logged for load history without spending tokens.
@@ -76,18 +74,6 @@ async function ingestGarminActivity(summary: GarminActivitySummary): Promise<str
 
   const load = loadFor({ ...mapped, normalizedPowerW: np, laps, rpe: null }, profile);
 
-  // A Strava-only placeholder for the same session gets upgraded with Garmin's data.
-  const window = 2 * 60 * 1000;
-  const [stravaTwin] = await db
-    .select()
-    .from(activities)
-    .where(
-      and(
-        eq(activities.source, "strava"),
-        between(activities.startTime, new Date(mapped.startTime.getTime() - window), new Date(mapped.startTime.getTime() + window)),
-      ),
-    );
-
   const values = {
     ...mapped,
     normalizedPowerW: np,
@@ -98,11 +84,6 @@ async function ingestGarminActivity(summary: GarminActivitySummary): Promise<str
     loadMethod: load.method,
   };
   const recent = mapped.localDate >= addDays(todayLocal(), -ANALYZE_WITHIN_DAYS);
-
-  if (stravaTwin) {
-    await db.update(activities).set({ ...values, source: "garmin" }).where(eq(activities.id, stravaTwin.id));
-    return null;
-  }
 
   const [row] = await db
     .insert(activities)
@@ -407,144 +388,3 @@ export async function backfillDailyHealth(today: string, days = 7) {
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : null);
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
-/**
- * Strava webhook follow-up. Activities recorded on the watch reach Strava via Garmin, so
- * first try to pair the event with a Garmin activity; only sessions recorded outside
- * Garmin are read — through Claude and Strava's MCP server, never the Strava API. (Strava
- * currently refuses WRKOUT's MCP client, so the Claude app connector's import tool is the
- * working route.)
- */
-export async function ingestStravaActivity(stravaId: string, eventTimeSec: number) {
-  const [known] = await db.select({ id: activities.id }).from(activities).where(eq(activities.stravaId, stravaId));
-  if (known) return;
-
-  await pollGarmin();
-  const eventTime = new Date(eventTimeSec * 1000);
-  const [candidate] = await db
-    .select()
-    .from(activities)
-    .where(
-      and(
-        isNull(activities.stravaId),
-        eq(activities.source, "garmin"),
-        between(activities.startTime, new Date(eventTime.getTime() - 12 * 3600 * 1000), eventTime),
-      ),
-    )
-    .orderBy(desc(activities.startTime))
-    .limit(1);
-  if (candidate && candidate.startTime.getTime() + candidate.durationSec * 1000 <= eventTime.getTime() + 10 * 60 * 1000) {
-    await db.update(activities).set({ stravaId }).where(eq(activities.id, candidate.id));
-    return;
-  }
-
-  const { runStructured } = await import("./ai/client");
-  const { buildContext } = await import("./ai/context");
-  const res = await runStructured({
-    purpose: "strava_activity",
-    context: await buildContext({ upcomingDays: 2 }),
-    task: `Use the Strava tools to look up the athlete's Strava activity with id ${stravaId}. Return its basic facts. If you cannot find it, set found to false.`,
-    schema: stravaFactsSchema,
-    effort: "low",
-    useStrava: true,
-    maxTokens: 8000,
-  });
-  if (!res.usedStrava || !res.data.found || !res.data.startTimeIso) return;
-  const f = res.data;
-  await importStravaActivity({
-    stravaId,
-    sport: f.sport,
-    name: f.name,
-    startTime: new Date(f.startTimeIso!),
-    durationSec: f.durationSec,
-    distanceM: f.distanceM,
-    elevationGainM: f.elevationGainM,
-    avgHr: f.avgHr,
-    maxHr: f.maxHr,
-    avgPowerW: f.avgPowerW,
-  });
-}
-
-export interface StravaActivityFacts {
-  stravaId: string;
-  sport: z.infer<typeof sportSchema>;
-  name: string;
-  startTime: Date;
-  durationSec: number;
-  movingSec?: number | null;
-  distanceM: number | null;
-  elevationGainM: number | null;
-  avgHr: number | null;
-  maxHr: number | null;
-  avgPowerW: number | null;
-  calories?: number | null;
-}
-
-export type StravaImportResult = { status: "already_imported" | "matched_garmin" | "imported"; activityId: string };
-
-/**
- * Stores a Strava activity whose facts were read through Strava's MCP server (by WRKOUT's
- * own Claude calls, or by the athlete's Claude app via the WRKOUT connector). Idempotent by
- * Strava id; a session the watch already delivered through Garmin only gets the Strava id.
- * Only recent sessions get an automatic analysis.
- */
-export async function importStravaActivity(f: StravaActivityFacts): Promise<StravaImportResult> {
-  const [known] = await db.select({ id: activities.id }).from(activities).where(eq(activities.stravaId, f.stravaId));
-  if (known) return { status: "already_imported", activityId: known.id };
-
-  const window = 2 * 60 * 1000;
-  const [garminTwin] = await db
-    .select({ id: activities.id })
-    .from(activities)
-    .where(
-      and(
-        isNull(activities.stravaId),
-        eq(activities.source, "garmin"),
-        between(activities.startTime, new Date(f.startTime.getTime() - window), new Date(f.startTime.getTime() + window)),
-      ),
-    );
-  if (garminTwin) {
-    await db.update(activities).set({ stravaId: f.stravaId }).where(eq(activities.id, garminTwin.id));
-    return { status: "matched_garmin", activityId: garminTwin.id };
-  }
-
-  const round = (n: number | null | undefined) => (n ? Math.round(n) : null);
-  const values = {
-    stravaId: f.stravaId,
-    source: "strava" as const,
-    startTime: f.startTime,
-    localDate: toLocalDate(f.startTime),
-    sport: f.sport,
-    subSport: null,
-    name: f.name,
-    durationSec: Math.round(f.durationSec),
-    movingSec: round(f.movingSec),
-    distanceM: f.distanceM,
-    elevationGainM: f.elevationGainM,
-    avgHr: round(f.avgHr),
-    maxHr: round(f.maxHr),
-    avgPowerW: round(f.avgPowerW),
-    calories: round(f.calories),
-  };
-  const load = loadFor({ ...values, laps: [], extra: {}, normalizedPowerW: null, rpe: null }, await getProfile());
-  const recent = values.localDate >= addDays(todayLocal(), -ANALYZE_WITHIN_DAYS);
-  const [row] = await db
-    .insert(activities)
-    .values({ ...values, load: load.value, loadMethod: load.method, analysisStatus: recent ? "pending" : "skipped" })
-    .returning();
-  await linkToPlan(row);
-  if (recent) await enqueue("analyze_activity", { activityId: row.id });
-  return { status: "imported", activityId: row.id };
-}
-
-const stravaFactsSchema = z.object({
-  found: z.boolean(),
-  sport: sportSchema,
-  name: z.string(),
-  startTimeIso: z.string().nullable().describe("Start time as ISO 8601 with offset"),
-  durationSec: z.number(),
-  distanceM: z.number().nullable(),
-  elevationGainM: z.number().nullable(),
-  avgHr: z.number().nullable(),
-  maxHr: z.number().nullable(),
-  avgPowerW: z.number().nullable(),
-});

@@ -110,7 +110,6 @@ Only change upcoming workouts listed in the context (ids, dates from today on).$
     task,
     schema: analysisSchema,
     effort: "medium",
-    useStrava: true,
     maxTokens: 24000,
   });
   const data = res.data;

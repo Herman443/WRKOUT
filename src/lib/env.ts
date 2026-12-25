@@ -35,9 +35,6 @@ export const env = {
   get appUrl() {
     return (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
   },
-  get stravaWebhookVerifyToken() {
-    return process.env.STRAVA_WEBHOOK_VERIFY_TOKEN ?? null;
-  },
   /** Secret path segment of the Claude app connector at /api/mcp/<secret>; unset turns it off */
   get mcpSecret() {
     const value = process.env.MCP_SECRET;

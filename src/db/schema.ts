@@ -267,8 +267,7 @@ export type JobKind =
   | "detail_weeks"
   | "analyze_activity"
   | "weekly_review"
-  | "coach_note"
-  | "strava_activity";
+  | "coach_note";
 
 /** Work that may take longer than one request, run one step per function invocation. */
 export const jobs = app.table(

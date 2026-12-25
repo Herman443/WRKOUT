@@ -5,7 +5,6 @@ import type { BetaContentBlock, BetaMessage, BetaMessageParam } from "@anthropic
 import { z } from "zod";
 import { db } from "@/db";
 import { aiCalls } from "@/db/schema";
-import { getStravaMcpToken, STRAVA_MCP_URL } from "../strava/mcp-auth";
 import { parseJsonReply } from "./json";
 import { COACH_SYSTEM } from "./prompts";
 
@@ -31,8 +30,8 @@ const client = () => (anthropic ??= new Anthropic({ maxRetries: 3 }));
  * request (gateways that route Claude through Bedrock or Vertex may not support them).
  * Once dropped, a feature stays off for the life of the process.
  */
-type OptionalFeature = "fallbacks" | "autoCache" | "mcp";
-const DEGRADE_ORDER: OptionalFeature[] = ["fallbacks", "autoCache", "mcp"];
+type OptionalFeature = "fallbacks" | "autoCache";
+const DEGRADE_ORDER: OptionalFeature[] = ["fallbacks", "autoCache"];
 const unsupported = new Set<OptionalFeature>(process.env.CLAUDE_SERVER_FALLBACKS === "off" ? ["fallbacks"] : []);
 
 export interface StructuredRequest<S extends z.ZodType> {
@@ -43,8 +42,6 @@ export interface StructuredRequest<S extends z.ZodType> {
   task: string;
   schema: S;
   effort: "low" | "medium" | "high" | "xhigh";
-  /** Attach the Strava MCP server (when connected) so Claude can look things up */
-  useStrava?: boolean;
   maxTokens?: number;
   /** Earlier turns, for follow-ups such as "fix these guardrail violations" */
   history?: BetaMessageParam[];
@@ -54,19 +51,15 @@ export interface StructuredResult<T> {
   data: T;
   /** The turns to pass as `history` for a follow-up request */
   history: BetaMessageParam[];
-  usedStrava: boolean;
 }
 
 export async function runStructured<S extends z.ZodType>(req: StructuredRequest<S>): Promise<StructuredResult<z.infer<S>>> {
-  const stravaToken = req.useStrava ? await getStravaMcpToken() : null;
   const messages: BetaMessageParam[] = [...(req.history ?? []), { role: "user", content: req.task }];
-  let usedStrava = false;
   let repaired = false;
 
   // pause_turn means a long server-side tool loop was paused; resume by sending it back.
   for (let turn = 0; turn < 5; turn++) {
-    const { message, mcp } = await send(req, messages, stravaToken);
-    usedStrava ||= mcp;
+    const message = await send(req, messages);
     await logUsage(req.purpose, message);
     const content = message.content as BetaContentBlock[];
 
@@ -82,7 +75,7 @@ export async function runStructured<S extends z.ZodType>(req: StructuredRequest<
     const text = content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
     const parsed = parseJsonReply(req.schema, text);
     if (parsed.ok) {
-      return { data: parsed.data, history: [...messages, { role: "assistant", content }], usedStrava };
+      return { data: parsed.data, history: [...messages, { role: "assistant", content }] };
     }
     // Gateways that don't enforce the schema occasionally return fenced or slightly off
     // JSON; give the model one chance to correct it.
@@ -113,11 +106,10 @@ function outputFormat(schema: z.ZodType) {
 }
 
 /** One streamed request, retried without optional features if the endpoint rejects it. */
-async function send<S extends z.ZodType>(req: StructuredRequest<S>, messages: BetaMessageParam[], stravaToken: string | null) {
+async function send<S extends z.ZodType>(req: StructuredRequest<S>, messages: BetaMessageParam[]) {
   for (;;) {
     const on = (f: OptionalFeature) => !unsupported.has(f);
-    const mcp = !!stravaToken && on("mcp");
-    const betas = [...(on("fallbacks") ? ["server-side-fallback-2026-07-01"] : []), ...(mcp ? ["mcp-client-2025-11-20"] : [])];
+    const betas = on("fallbacks") ? ["server-side-fallback-2026-07-01"] : [];
     try {
       const message = await client()
         .beta.messages.stream({
@@ -136,17 +128,11 @@ async function send<S extends z.ZodType>(req: StructuredRequest<S>, messages: Be
             { type: "text", text: req.context },
           ],
           messages,
-          ...(mcp
-            ? {
-                mcp_servers: [{ type: "url" as const, url: STRAVA_MCP_URL, name: "strava", authorization_token: stravaToken }],
-                tools: [{ type: "mcp_toolset" as const, mcp_server_name: "strava" }],
-              }
-            : {}),
         })
         .finalMessage();
-      return { message, mcp };
+      return message;
     } catch (e) {
-      const next = DEGRADE_ORDER.find((f) => on(f) && (f !== "mcp" || mcp));
+      const next = DEGRADE_ORDER.find(on);
       if (!(e instanceof Anthropic.BadRequestError) || !next) throw e;
       console.warn(`Claude endpoint rejected the request; retrying without "${next}": ${e.message}`);
       unsupported.add(next);

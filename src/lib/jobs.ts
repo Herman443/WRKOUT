@@ -117,8 +117,12 @@ async function onFinalFailure(kind: JobKind, payload: Record<string, unknown>, m
 
 // Handlers are imported lazily so this module stays light for callers that only enqueue.
 async function loadHandlers(): Promise<Record<JobKind, Handler>> {
-  const [{ generateMacroPlan, detailWeeks }, { analyzeActivity }, { weeklyReview }, { handleCoachNote }, { ingestStravaActivity }] =
-    await Promise.all([import("./ai/plan"), import("./ai/analyze"), import("./ai/review"), import("./ai/coach"), import("./ingest")]);
+  const [{ generateMacroPlan, detailWeeks }, { analyzeActivity }, { weeklyReview }, { handleCoachNote }] = await Promise.all([
+    import("./ai/plan"),
+    import("./ai/analyze"),
+    import("./ai/review"),
+    import("./ai/coach"),
+  ]);
   return {
     macro_plan: async (p) => {
       const planId = String(p.planId);
@@ -132,6 +136,5 @@ async function loadHandlers(): Promise<Record<JobKind, Handler>> {
       if (weeks.length && typeof p.planId === "string") await enqueue("detail_weeks", { planId: p.planId, weekIndexes: weeks });
     },
     coach_note: async (p) => handleCoachNote(String(p.text), p.trigger === "missed" ? "missed" : "coach_note"),
-    strava_activity: async (p) => ingestStravaActivity(String(p.stravaId), Number(p.eventTime)),
   };
 }

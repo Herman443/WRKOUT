@@ -28,7 +28,7 @@ async function Activities() {
   return (
     <>
       <div className="flex items-end justify-between gap-4">
-        <PageTitle sub="Synced from Garmin and Strava">Activities</PageTitle>
+        <PageTitle sub="Synced from Garmin">Activities</PageTitle>
         <StartTreadmill quiet>Treadmill run</StartTreadmill>
       </div>
       {rows.length === 0 ? (

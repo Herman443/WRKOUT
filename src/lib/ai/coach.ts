@@ -35,7 +35,6 @@ export async function handleCoachNote(text: string, trigger: "coach_note" | "mis
     task,
     schema: replySchema,
     effort: "medium",
-    useStrava: trigger === "coach_note",
     maxTokens: 24000,
   });
 

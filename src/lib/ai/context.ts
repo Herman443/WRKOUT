@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, gte, ne } from "drizzle-orm";
+import { asc, desc, eq, gte } from "drizzle-orm";
 import { db } from "@/db";
 import { activities, coachMessages, dailyHealth, planChanges } from "@/db/schema";
 import { addDays, diffDays, formatDay, startOfWeek, toLocalDate, todayLocal, weekday, WEEKDAYS } from "../dates";
@@ -32,7 +32,6 @@ export async function fitnessToday() {
 export async function buildContext(
   opts: {
     upcomingDays?: number;
-    excludeStrava?: boolean;
     /** Days of coach chat to include; older messages are left out so passing remarks don't linger. */
     conversationDays?: number;
   } = {},
@@ -132,12 +131,7 @@ export async function buildContext(
   const recent = await db
     .select()
     .from(activities)
-    .where(
-      and(
-        gte(activities.localDate, addDays(today, -28)),
-        opts.excludeStrava ? ne(activities.source, "strava") : undefined,
-      ),
-    )
+    .where(gte(activities.localDate, addDays(today, -28)))
     .orderBy(asc(activities.startTime));
   if (recent.length) {
     out.push("\n## Completed activities (last 28 days)");

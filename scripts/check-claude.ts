@@ -1,6 +1,6 @@
 // Checks the Claude endpoint the app is configured for (ANTHROPIC_BASE_URL, or
 // api.anthropic.com) feature by feature, using tiny requests (well under a cent each).
-// Usage: npm run check:claude            (add -- --strava to also test the Strava MCP connector)
+// Usage: npm run check:claude
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
@@ -77,26 +77,6 @@ async function main() {
   await check("Top-level prompt caching (optional)", async () => {
     await ask({ cache_control: { type: "ephemeral" } });
   });
-
-  if (process.argv.includes("--strava")) {
-    await check("Strava MCP connector (optional)", async () => {
-      const { getStravaMcpToken, STRAVA_MCP_URL } = await import("../src/lib/strava/mcp-auth");
-      const token = await getStravaMcpToken();
-      if (!token) throw new Error("Strava is not connected; use Settings → Connect Strava first");
-      const { data } = await client.beta.messages
-        .create({
-          model,
-          max_tokens: 4000,
-          output_config: { effort: "low" },
-          betas: ["mcp-client-2025-11-20"],
-          mcp_servers: [{ type: "url", url: STRAVA_MCP_URL, name: "strava", authorization_token: token }],
-          tools: [{ type: "mcp_toolset", mcp_server_name: "strava" }],
-          messages: [{ role: "user", content: "Use the Strava tools to name my most recent activity. Answer in one line." }],
-        })
-        .withResponse();
-      return data.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(" ").trim().slice(0, 120);
-    });
-  }
 
   console.log("");
   if (results["Basic message"] === false) {
