@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Activity } from "lucide-react";
 import { AppFeedback } from "@/components/app-feedback";
 import { BottomNav, NavBar } from "@/components/bottom-nav";
+import { PlanChangesBanner } from "@/components/plan-changes-banner";
 import { TreadmillResume } from "@/components/treadmill-resume";
 
 export default function AppLayout({ children }: LayoutProps<"/">) {
@@ -20,6 +21,9 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
           <AppFeedback />
         </Suspense>
         </div>
+        <Suspense>
+          <PlanChangesBanner />
+        </Suspense>
         {children}
       </main>
       <Suspense>

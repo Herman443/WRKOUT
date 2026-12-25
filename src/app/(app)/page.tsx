@@ -9,7 +9,7 @@ import { Panel, PageTitle, Section, Skeleton, StartTreadmill, TextLink } from "@
 import { WeekStrip } from "@/components/week-strip";
 import { WorkoutHero } from "@/components/workout-hero";
 import { db } from "@/db";
-import { activities, analyses, dailyHealth, planChanges, plannedWorkouts } from "@/db/schema";
+import { activities, analyses, dailyHealth, plannedWorkouts } from "@/db/schema";
 import { requireSession } from "@/lib/auth";
 import { addDays, dateRange, formatDay, localTime, startOfWeek, todayLocal } from "@/lib/dates";
 import { getKv } from "@/lib/kv";
@@ -221,8 +221,6 @@ async function Today() {
 
       </DaySelection>
 
-      <Suspense><PendingChanges /></Suspense>
-
       {weekOverview(week)}
 
       <Suspense><LatestAnalysis /></Suspense>
@@ -249,21 +247,6 @@ const getReadiness = cache(async (today: string) => {
 async function TodayReadiness({ today }: { today: string }) {
   const health = await getReadiness(today);
   return health && <Readiness hrv={health.hrvMs} hrvStatus={health.hrvStatus} sleepSec={health.sleepSec} sleepScore={health.sleepScore} />;
-}
-
-async function PendingChanges() {
-  const pending = await db.select({ id: planChanges.id }).from(planChanges).where(eq(planChanges.status, "pending"));
-  return <>
-      {pending.length > 0 && (
-        <Link href="/coach" className="mt-8 block rounded-2xl border border-ink px-4 py-3">
-          <span className="font-medium">
-            {pending.length === 1 ? "Your coach suggests a plan change" : `${pending.length} plan changes to review`}
-          </span>
-          <span className="block text-sm text-muted">Review it before it takes effect.</span>
-        </Link>
-      )}
-
-  </>;
 }
 
 async function LatestAnalysis() {
