@@ -3,6 +3,8 @@ import { Archivo } from "next/font/google";
 import { Suspense } from "react";
 import { NavTrail } from "@/components/nav-trail";
 import { ServiceWorker } from "@/components/service-worker";
+import { ThemeSync } from "@/components/theme-sync";
+import { THEME_COLORS, themeScript } from "@/lib/theme";
 import "./globals.css";
 
 const archivo = Archivo({
@@ -23,16 +25,21 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#eef1ee" },
-    { media: "(prefers-color-scheme: dark)", color: "#0e1613" },
+    { media: "(prefers-color-scheme: light)", color: THEME_COLORS.light },
+    { media: "(prefers-color-scheme: dark)", color: THEME_COLORS.dark },
   ],
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${archivo.variable} h-full antialiased`}>
+    // The theme script sets data-theme on <html> before React hydrates.
+    <html lang="en" className={`${archivo.variable} h-full antialiased`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
       <body className="min-h-full">
         {children}
+        <ThemeSync />
         <ServiceWorker />
         <Suspense>
           <NavTrail />

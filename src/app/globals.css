@@ -19,10 +19,12 @@
   --warn: #b7791f;
   --session: #deebe2;
   --selected: #c7decf;
+  color-scheme: light;
 }
 
+/* Dark follows the system unless Settings forces a theme (data-theme on <html>, see lib/theme.ts). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --fog: #0e1613;
     --paper: #16211c;
     --ink: #e7eeea;
@@ -34,7 +36,23 @@
     --warn: #e0a84a;
     --session: #203a2e;
     --selected: #304d3e;
+    color-scheme: dark;
   }
+}
+
+:root[data-theme="dark"] {
+  --fog: #0e1613;
+  --paper: #16211c;
+  --ink: #e7eeea;
+  --muted: #92a39b;
+  --line: #26352e;
+  --z1: #7f97a3;
+  --z2: #5f927c;
+  --good: #6fb592;
+  --warn: #e0a84a;
+  --session: #203a2e;
+  --selected: #304d3e;
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -152,10 +170,10 @@ input, textarea { caret-color: var(--good); }
 }
 
 .week-day[aria-current="true"] { background: var(--selected); }
-.week-day, .nav-tab, .action-button, .surface-option {
+.week-day, .nav-tab, .action-button, .surface-option, .theme-option {
   transition: background-color 160ms ease-out, transform 160ms ease-out;
 }
-.nav-tab:active, .action-button:active, .surface-option:active { transform: scale(0.97); }
+.nav-tab:active, .action-button:active, .surface-option:active, .theme-option:active { transform: scale(0.97); }
 
 @media (hover: hover) {
   .week-day:hover { background: var(--session); }

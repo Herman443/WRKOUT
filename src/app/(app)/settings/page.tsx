@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { ProfileFields } from "@/components/profile-fields";
 import { PushToggle } from "@/components/push-toggle";
 import { SubmitButton } from "@/components/submit-button";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { PageTitle, Panel, Section, Skeleton, TextLink } from "@/components/ui";
 import { db } from "@/db";
 import { aiCalls } from "@/db/schema";
@@ -117,6 +118,10 @@ async function Settings({ searchParams }: Pick<PageProps<"/settings">, "searchPa
       <Section title="Notifications">
         <p className="mb-3 text-sm text-muted">Workout analyses, plan changes, workout reminders at 19:00 the evening before and the Sunday review.</p>
         <PushToggle vapidKey={process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? null} />
+      </Section>
+
+      <Section title="Appearance">
+        <ThemeToggle />
       </Section>
 
       <Section title="Connections">
