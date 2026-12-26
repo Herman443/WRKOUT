@@ -156,6 +156,12 @@ async function Settings({ searchParams }: Pick<PageProps<"/settings">, "searchPa
               Planned runs, rides and swims for the next {SYNC_DAYS} days go to your Intervals.icu calendar, which sends them
               to Garmin Connect. Your watch and bike computer get them on their next sync, under the day&apos;s workouts.
             </p>
+            {intervalsOn && (
+              <p className="mt-1 text-sm text-muted">
+                Rides set to Zwift on the workout page go as virtual rides with power as % of FTP. In Intervals.icu, limit the
+                Zwift upload to virtual rides, and keep its FTP the same as Zwift&apos;s.
+              </p>
+            )}
             {intervalsOn ? (
               <>
                 {sendStatus && (

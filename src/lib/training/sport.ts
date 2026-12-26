@@ -8,6 +8,9 @@ import type { Sport } from "./workout-structure";
 
 export type GoalSport = "run" | "bike" | "swim" | "triathlon" | "other";
 
+/** Where the athlete rides; "indoor" sends rides to Zwift with power targets. Stored in kv `ride_surface`. */
+export type RideSurface = "outdoor" | "indoor";
+
 /** The activities the goal form offers; "other" comes with the athlete's own name for it. */
 export const GOAL_SPORTS = ["run", "bike", "other"] as const;
 export type GoalSportChoice = (typeof GOAL_SPORTS)[number];

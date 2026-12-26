@@ -31,7 +31,7 @@ import { enqueue, kickWorker } from "@/lib/jobs";
 import { decideChange, getActivePlan } from "@/lib/plan-store";
 import { sendPush } from "@/lib/push";
 import type { Lap } from "@/lib/training/compliance";
-import { activityName, parseSportChoice } from "@/lib/training/sport";
+import { activityName, parseSportChoice, type RideSurface } from "@/lib/training/sport";
 import {
   climbM,
   isTreadmill,
@@ -287,6 +287,14 @@ export async function setRunSurface(form: FormData) {
   await requireSession();
   const surface: RunSurface = form.get("surface") === "treadmill" ? "treadmill" : "outdoor";
   await setKv("run_surface", surface);
+  revalidatePath("/", "layout");
+}
+
+export async function setRideSurface(form: FormData) {
+  await requireSession();
+  const surface: RideSurface = form.get("surface") === "indoor" ? "indoor" : "outdoor";
+  await setKv("ride_surface", surface);
+  after(syncIntervalsQuietly);
   revalidatePath("/", "layout");
 }
 

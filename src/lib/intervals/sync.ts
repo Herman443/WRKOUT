@@ -7,6 +7,7 @@ import { env } from "../env";
 import { getKv, setKv } from "../kv";
 import { getActivePlan, workoutsBetween } from "../plan-store";
 import type { PlannedWorkout } from "@/db/schema";
+import type { RideSurface } from "../training/sport";
 import { intervals, type IntervalsWorkoutEvent } from "./client";
 import { INTERVALS_TYPE, missingHrRef, syncable, workoutText, type HrRef } from "./format";
 
@@ -37,13 +38,19 @@ export interface SyncStatus {
   error: string | null;
 }
 
-export function eventFor(w: PlannedWorkout, hr: HrRef): IntervalsWorkoutEvent {
+/**
+ * The event for a planned workout. An indoor ride is a "VirtualRide", which Intervals.icu can
+ * send to Zwift alone (its Zwift upload limited to that type), with power on every step.
+ */
+export function eventFor(w: PlannedWorkout, hr: HrRef, ride: RideSurface = "outdoor"): IntervalsWorkoutEvent {
+  const indoorRide = w.sport === "bike" && ride === "indoor";
   return {
     category: "WORKOUT",
     start_date_local: `${w.date}T00:00:00`,
-    type: INTERVALS_TYPE[w.sport]!,
+    type: indoorRide ? "VirtualRide" : INTERVALS_TYPE[w.sport]!,
     name: w.title,
-    description: workoutText(w.structure, w.sport, hr),
+    description: workoutText(w.structure, w.sport, hr, { indoorRide }),
+    ...(indoorRide ? { indoor: true } : {}),
     ...(w.plannedDurationSec ? { moving_time: w.plannedDurationSec } : {}),
     external_id: `${EXTERNAL_PREFIX}${w.id}`,
   };
@@ -112,6 +119,7 @@ async function reconcile(now: Date): Promise<SyncStatus> {
     hrRefs.set(type, { lthr: s?.lthr || null, maxHr: s?.max_hr || null });
   }
 
+  const ride = (await getKv<RideSurface>("ride_surface")) ?? "outdoor";
   const state = (await getKv<SyncState>(STATE_KEY)) ?? { events: {} };
   const remote = (await intervals.listWorkouts(today, end)) ?? [];
   const knownIds = new Set(Object.values(state.events).map((e) => e.eventId));
@@ -127,7 +135,7 @@ async function reconcile(now: Date): Promise<SyncStatus> {
     const type = INTERVALS_TYPE[w.sport]!;
     const hr = hrRefs.get(type)!;
     if (missingHrRef(w.structure, hr)) missingHr.add(type);
-    const event = eventFor(w, hr);
+    const event = eventFor(w, hr, ride);
     const hash = hashOf(event);
     const prev = state.events[w.id];
     const existing = ours.find((e) => e.external_id === event.external_id || e.id === prev?.eventId);

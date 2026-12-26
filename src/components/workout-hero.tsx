@@ -1,5 +1,8 @@
-import { setRunSurface } from "@/app/(app)/actions";
+import { setRideSurface, setRunSurface } from "@/app/(app)/actions";
 import type { PlannedWorkout } from "@/db/schema";
+import { env } from "@/lib/env";
+import { getKv } from "@/lib/kv";
+import type { RideSurface } from "@/lib/training/sport";
 import { formatKmh, kmhFromPace, type RunSurface } from "@/lib/training/treadmill";
 import { stepLevel } from "@/lib/training/intensity";
 import { flattenSteps, type Target, type WorkoutType } from "@/lib/training/workout-structure";
@@ -64,6 +67,31 @@ function SurfaceToggle({ surface }: { surface: RunSurface }) {
   );
 }
 
+/** Outside or on Zwift: indoor rides go to Zwift through Intervals.icu, with power targets. */
+async function RideSurfaceToggle() {
+  const surface = (await getKv<RideSurface>("ride_surface")) ?? "outdoor";
+  const option = (value: RideSurface, label: string) => (
+    <button
+      type="submit"
+      name="surface"
+      value={value}
+      aria-pressed={surface === value}
+      className={`surface-option rounded-lg px-3 py-2.5 text-sm font-medium ${surface === value ? "bg-paper text-ink shadow-sm" : "text-muted"}`}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <form action={setRideSurface} className="inline-flex rounded-xl bg-line/60 p-0.5">
+        {option("outdoor", "Outside")}
+        {option("indoor", "Zwift")}
+      </form>
+      {surface === "indoor" && <p className="text-sm text-muted">Rides go to Zwift with power as % of FTP.</p>}
+    </div>
+  );
+}
+
 export function WorkoutHero({
   workout,
   compact = false,
@@ -76,6 +104,8 @@ export function WorkoutHero({
 }) {
   const isRun = workout.sport === "run";
   const treadmill = isRun && surface === "treadmill";
+  // Where a ride happens only matters for what is sent on through Intervals.icu.
+  const rideToggle = !compact && workout.sport === "bike" && !!env.intervalsApiKey;
   const d = durationStat(workout.plannedDurationSec);
   const t = keyTarget(workout, treadmill);
   return (
@@ -100,7 +130,8 @@ export function WorkoutHero({
               {treadmill && <p className="text-sm text-muted">Belt speeds. Set 1% incline to match the effort outside.</p>}
             </div>
           )}
-          <div className={isRun && surface ? "mt-3" : "mt-6"}>
+          {rideToggle && <RideSurfaceToggle />}
+          <div className={(isRun && surface) || rideToggle ? "mt-3" : "mt-6"}>
             <StepList structure={workout.structure} type={workout.type} treadmill={treadmill} />
           </div>
           {workout.purpose && <p className="mt-5 max-w-prose text-[15px] leading-relaxed">{workout.purpose}</p>}

@@ -72,6 +72,59 @@ export function formatTarget(t: Target, sport: Sport, hr: HrRef): string | null 
   }
 }
 
+// Indoor rides go on to Zwift, which follows power alone (and applies % of FTP to its own
+// FTP). Steps planned by effort or heart rate get the matching power band instead.
+
+/** % FTP band for each RPE, roughly Coggan's zones (sweet spot at 6, threshold at 7). */
+const RPE_FTP: Record<number, [number, number]> = {
+  1: [40, 50],
+  2: [45, 55],
+  3: [56, 65],
+  4: [66, 75],
+  5: [76, 87],
+  6: [88, 94],
+  7: [95, 105],
+  8: [106, 120],
+  9: [121, 150],
+  10: [150, 175],
+};
+
+/** Friel's cycling HR zones (% LTHR, upper bounds) to Coggan's power zones (% FTP). */
+const HR_TO_FTP: [number, [number, number]][] = [
+  [81, [40, 55]],
+  [90, [56, 75]],
+  [94, [76, 90]],
+  [100, [91, 105]],
+  [Infinity, [106, 120]],
+];
+
+const KIND_FTP: Partial<Record<SimpleStep["kind"], [number, number]>> = {
+  warmup: [50, 65],
+  cooldown: [45, 60],
+  recovery: [40, 55],
+  rest: [40, 50],
+};
+
+/** A % FTP band for an indoor ride step without a power target, or null to ride it freely. */
+export function indoorPowerBand(step: SimpleStep, hr: HrRef): [number, number] | null {
+  const t = step.target;
+  const b = bounds(t);
+  if (t.type === "rpe" && b) {
+    const clamp = (v: number) => Math.min(10, Math.max(1, Math.round(v)));
+    return [RPE_FTP[clamp(b[0])][0], RPE_FTP[clamp(b[1])][1]];
+  }
+  if (t.type === "hr" && b && hr.lthr) {
+    const pct = ((b[0] + b[1]) / 2 / hr.lthr) * 100;
+    return HR_TO_FTP.find(([upper]) => pct < upper)![1];
+  }
+  return KIND_FTP[step.kind] ?? null;
+}
+
+export interface FormatOptions {
+  /** Ride on a trainer through Zwift: every step gets a power target where it can */
+  indoorRide?: boolean;
+}
+
 /**
  * A step's cue, shown on the watch. Anything the parser could read as part of the step
  * (numbers, ramp, freeride, press lap) is dropped, and so is the note with it.
@@ -97,7 +150,7 @@ const INTENSITY: Record<SimpleStep["kind"], string> = {
 /** Nominal planning length of an open step, which ends on the lap button. */
 const OPEN_STEP_SEC = 5 * 60;
 
-export function formatStep(step: SimpleStep, sport: Sport, hr: HrRef): string {
+export function formatStep(step: SimpleStep, sport: Sport, hr: HrRef, opts: FormatOptions = {}): string {
   const parts: string[] = [];
   const text = cue(step);
   if (text) parts.push(text);
@@ -105,14 +158,20 @@ export function formatStep(step: SimpleStep, sport: Sport, hr: HrRef): string {
   if (d.type === "distance" && d.value) parts.push(formatDistance(d.value));
   else if (d.type === "time" && d.value) parts.push(formatDuration(d.value));
   else parts.push(formatDuration(OPEN_STEP_SEC), "press lap");
-  const target = formatTarget(step.target, sport, hr);
-  if (target) parts.push(target);
+  if (opts.indoorRide && sport === "bike" && step.target.type !== "power") {
+    const band = indoorPowerBand(step, hr);
+    // Default for rides: a bare % is of FTP.
+    if (band) parts.push(`${band[0]}-${band[1]}%`);
+  } else {
+    const target = formatTarget(step.target, sport, hr);
+    if (target) parts.push(target);
+  }
   parts.push(`intensity=${INTENSITY[step.kind]}`);
   return `- ${parts.join(" ")}`;
 }
 
 /** The whole structure as workout text. Repeat blocks are set apart by blank lines. */
-export function workoutText(steps: Step[], sport: Sport, hr: HrRef): string {
+export function workoutText(steps: Step[], sport: Sport, hr: HrRef, opts: FormatOptions = {}): string {
   const blocks: string[] = [];
   let run: string[] = [];
   const flush = () => {
@@ -123,9 +182,9 @@ export function workoutText(steps: Step[], sport: Sport, hr: HrRef): string {
     if (s.kind === "repeat") {
       flush();
       if (s.times <= 0 || s.steps.length === 0) continue;
-      blocks.push([`${s.times}x`, ...s.steps.map((x) => formatStep(x, sport, hr))].join("\n"));
+      blocks.push([`${s.times}x`, ...s.steps.map((x) => formatStep(x, sport, hr, opts))].join("\n"));
     } else {
-      run.push(formatStep(s, sport, hr));
+      run.push(formatStep(s, sport, hr, opts));
     }
   }
   flush();

@@ -33,6 +33,7 @@ export interface IntervalsWorkoutEvent {
   name: string;
   description: string;
   moving_time?: number;
+  indoor?: boolean;
   external_id: string;
 }
 

@@ -9,6 +9,7 @@ A private, phone-first training app. You pick an activity (running, cycling or a
 - **Treadmill runs** — switch a run session to *Treadmill* and its targets show as belt speed (km/h). A treadmill run's watch distance is treated as a guess (load from heart rate, pace not scored) until you enter what the treadmill showed, in total or lap by lap with incline; incline counts towards load.
 - **Live treadmill sessions** — start a planned run (or an unplanned one) on the treadmill in the app. The live screen counts down each step and sets the speed it plans; you nudge speed and incline when you run faster or slower. When the watch's run syncs, its distance, laps (one per step, with the watch's heart rate) and incline come from the session; a session not recorded on the watch becomes an activity of its own.
 - **Workouts on the watch** — with an Intervals.icu key set, planned runs, rides and swims for the next 14 days go to your Intervals.icu calendar, which uploads them to Garmin Connect; the watch or bike computer gets them on its next sync, as the day's workout to follow. Pace and power targets are sent as absolute values; heart-rate targets as % of the LTHR (or max HR) set in Intervals.icu, which it turns back into the same bpm. Changes and removals follow within 15 minutes, or straight away after a plan change.
+- **Zwift** — switch a ride to *Zwift* on its workout page (it applies to all rides, like *Treadmill* for runs) and rides go to Intervals.icu as virtual rides, which it uploads to Zwift. Zwift follows power only, so every step gets a % of FTP band: effort (RPE) and heart-rate steps are turned into the matching power zone, and warm-up, recovery and cool-down steps get easy power.
 - **Coach chat** — tell it about soreness, travel or a bad night and it adapts the plan.
 - **App feedback** — the lightbulb in the top corner of every page saves a note about the app, with the page it was written on, for reading back while developing.
 - **Claude app connector** — add WRKOUT as a custom connector in the Claude app and talk to Claude about your training. Claude can read your plan and analyses and propose plan changes, which you approve in WRKOUT.
@@ -80,6 +81,7 @@ You need: a GitHub repo (this one), and free Vercel and Supabase accounts. You a
     - Create a free account at intervals.icu and connect Garmin under Settings → Connections, with *Upload planned workouts* turned on.
     - In Intervals.icu, set LTHR (or max HR) for Run and Ride, so heart-rate targets come out in the right bpm.
     - Under Settings → Developer Settings, create an API key and set it as `INTERVALS_API_KEY`.
+    - For Zwift, connect it in Intervals.icu too, with *Upload planned workouts* limited to *VirtualRide*, and keep the FTP in Intervals.icu the same as in Zwift.
     - Settings → *Workouts to your watch* shows the last send; *Send now* sends straight away. Only events WRKOUT created are changed or deleted.
 
 Then open the app and choose a plan. Building the plan takes a few minutes, and you'll get a notification when it's ready.

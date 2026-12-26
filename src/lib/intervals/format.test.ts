@@ -81,6 +81,39 @@ describe("intervals.icu workout text", () => {
     );
   });
 
+  it("gives every indoor ride step a power target for Zwift", () => {
+    const steps: Step[] = [
+      step({ kind: "warmup", duration: { type: "time", value: 600 } }),
+      {
+        kind: "repeat",
+        times: 3,
+        steps: [
+          step({ target: { type: "rpe", zone: null, low: 6, high: 7 } }),
+          step({ kind: "recovery", duration: { type: "time", value: 180 }, target: { type: "rpe", zone: null, low: 2, high: 2 } }),
+        ],
+      },
+      step({ target: { type: "hr", zone: "Z2", low: 140, high: 150 } }),
+      step({ target: { type: "power", zone: null, low: 200, high: 220 } }),
+      step({ target: { type: "rpe", zone: null, low: null, high: null } }),
+    ];
+    expect(workoutText(steps, "bike", hr, { indoorRide: true })).toBe(
+      [
+        "- 10m 50-65% intensity=warmup",
+        "",
+        "3x",
+        "- 10m 88-105% intensity=active",
+        "- 3m 45-55% intensity=recovery",
+        "",
+        // 145 bpm is 85 % of LTHR 170: Friel Z2, so Coggan Z2 power
+        "- 10m 56-75% intensity=active",
+        "- 10m 200-220w intensity=active",
+        "- 10m intensity=active",
+      ].join("\n"),
+    );
+    // Outdoors the same ride keeps its own targets
+    expect(workoutText(steps, "bike", hr).split("\n")[3]).toBe("- 10m intensity=active");
+  });
+
   it("flags heart-rate targets that had no reference", () => {
     const steps: Step[] = [step({ target: { type: "hr", zone: "Z2", low: 140, high: 150 } })];
     expect(missingHrRef(steps, noHr)).toBe(true);
