@@ -13,6 +13,7 @@ import {
   coachMessages,
   goals,
   kv,
+  planChanges,
   plannedWorkouts,
   plans,
   pushSubscriptions,
@@ -29,6 +30,7 @@ import { enqueue, kickWorker } from "@/lib/jobs";
 import { decideChange, getActivePlan } from "@/lib/plan-store";
 import { sendPush } from "@/lib/push";
 import type { Lap } from "@/lib/training/compliance";
+import { activityName, parseSportChoice } from "@/lib/training/sport";
 import {
   climbM,
   isTreadmill,
@@ -129,41 +131,56 @@ export async function startPlan(form: FormData) {
   await upsertProfile(form);
 
   const today = todayLocal();
-  const eventDate = String(form.get("eventDate") ?? "");
-  const distanceChoice = String(form.get("distance") ?? "");
-  const distanceM =
-    distanceChoice === "custom" ? Math.round((float(form.get("customKm")) ?? 0) * 1000) || null : int(distanceChoice);
-  const sport = String(form.get("sport") ?? "run") as "run" | "bike";
-  const name = String(form.get("goalName") ?? "").trim() || (sport === "run" ? "Goal race" : "Goal event");
+  const sport = parseSportChoice(form.get("sport"));
+  const activity = sport === "other" ? String(form.get("activity") ?? "").trim().slice(0, 60) : null;
+  if (sport === "other" && !activity) redirect("/onboarding?error=activity");
+  const openEnded = form.get("kind") === "open";
+  const notes = String(form.get("goalNotes") ?? "").trim().slice(0, 500) || null;
 
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || eventDate < addDays(today, 7)) {
-    redirect("/onboarding?error=date");
+  // An open-ended plan has no event: no date, distance or target, and no end.
+  let event: { name: string; eventDate: string; distanceM: number | null; targetTimeSec: number | null } | null = null;
+  if (!openEnded) {
+    const eventDate = String(form.get("eventDate") ?? "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || eventDate < addDays(today, 7)) redirect("/onboarding?error=date");
+    const distanceChoice = String(form.get("distance") ?? "");
+    event = {
+      name: String(form.get("goalName") ?? "").trim() || (sport === "run" ? "Goal race" : "Goal event"),
+      eventDate,
+      distanceM:
+        distanceChoice === "custom" ? Math.round((float(form.get("customKm")) ?? 0) * 1000) || null : int(distanceChoice),
+      targetTimeSec: parseTime(form.get("targetTime")),
+    };
   }
 
-  const startDate = weekday(today) <= 2 ? startOfWeek(today) : addDays(startOfWeek(today), 7);
+  const nextStart = weekday(today) <= 2 ? startOfWeek(today) : addDays(startOfWeek(today), 7);
+  const startDate = event && nextStart > event.eventDate ? startOfWeek(event.eventDate) : nextStart;
   const planId = await db.transaction(async (tx) => {
     await tx.update(plans).set({ status: "archived" }).where(inArray(plans.status, ["active", "generating", "failed"]));
     await tx.update(goals).set({ status: "archived" }).where(eq(goals.status, "active"));
+    // Suggestions for the old plan no longer apply; leaving them pending kept the banner up.
+    await tx.update(planChanges).set({ status: "rejected", decidedAt: new Date() }).where(eq(planChanges.status, "pending"));
     const [goal] = await tx
       .insert(goals)
       .values({
         sport,
-        name,
-        eventDate,
-        distanceM,
-        targetTimeSec: parseTime(form.get("targetTime")),
-        notes: String(form.get("goalNotes") ?? "").trim() || null,
+        activity,
+        name: event?.name ?? activityName({ sport, activity }),
+        eventDate: event?.eventDate ?? null,
+        distanceM: event?.distanceM ?? null,
+        targetTimeSec: event?.targetTimeSec ?? null,
+        notes,
       })
       .returning();
     const [plan] = await tx
       .insert(plans)
-      .values({ goalId: goal.id, startDate: startDate > eventDate ? startOfWeek(eventDate) : startDate, endDate: eventDate })
+      .values({ goalId: goal.id, startDate, endDate: event?.eventDate ?? null })
       .returning();
     return plan.id;
   });
 
   await enqueue("macro_plan", { planId });
   after(kickWorker);
+  revalidatePath("/", "layout");
   redirect("/plan");
 }
 

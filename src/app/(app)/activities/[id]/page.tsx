@@ -17,6 +17,7 @@ import { canDrawCard, cardMetric } from "@/lib/card/metric";
 import { formatDay } from "@/lib/dates";
 import { activeSec } from "@/lib/training/active-time";
 import { typeLevel } from "@/lib/training/intensity";
+import { sessionsWord, speedFor } from "@/lib/training/sport";
 import { averageIncline, formatKmh, isTreadmill, paceTrusted } from "@/lib/training/treadmill";
 import { formatDuration, formatPace } from "@/lib/training/vdot";
 import type { WorkoutType } from "@/lib/training/workout-structure";
@@ -41,7 +42,9 @@ async function ActivityView({ params }: Pick<PageProps<"/activities/[id]">, "par
   if (!a) notFound();
   const runSec = activeSec(a);
   const pace = a.sport === "run" && a.distanceM ? runSec / (a.distanceM / 1000) : null;
-  const speed = a.sport === "bike" && a.distanceM ? a.distanceM / 1000 / (runSec / 3600) : null;
+  // Rides and other distance sports by speed, swims by pace per 100 m.
+  const speed = a.sport === "run" ? null : speedFor(a.sport, runSec, a.distanceM);
+  const lapPower = a.sport === "bike" && a.laps.some((l) => l.avgPower);
   const working = a.analysisStatus === "pending" || a.analysisStatus === "running";
   const treadmill = a.sport === "run" && isTreadmill(a.subSport);
   const guessed = treadmill && !paceTrusted(a);
@@ -50,8 +53,7 @@ async function ActivityView({ params }: Pick<PageProps<"/activities/[id]">, "par
   const [[planned], [change], otherRuns] = await Promise.all([
     a.plannedWorkoutId ? db.select().from(plannedWorkouts).where(eq(plannedWorkouts.id, a.plannedWorkoutId)) : [],
     analysis?.changeId ? db.select().from(planChanges).where(eq(planChanges.id, analysis.changeId)) : [],
-    a.sport === "run"
-    ? db.select({
+    db.select({
       id: activities.id,
       localDate: activities.localDate,
       name: activities.name,
@@ -59,9 +61,8 @@ async function ActivityView({ params }: Pick<PageProps<"/activities/[id]">, "par
       distanceM: activities.distanceM,
       durationSec: activities.durationSec,
     }).from(activities)
-      .where(and(eq(activities.localDate, a.localDate), eq(activities.sport, "run"), ne(activities.id, id)))
-      .orderBy(desc(activities.startTime))
-    : [],
+      .where(and(eq(activities.localDate, a.localDate), eq(activities.sport, a.sport), ne(activities.id, id)))
+      .orderBy(desc(activities.startTime)),
   ]);
 
   return (
@@ -88,7 +89,7 @@ async function ActivityView({ params }: Pick<PageProps<"/activities/[id]">, "par
         {pace && <Stat value={formatPace(pace)} unit="/km" label="Pace" />}
         {treadmill && pace && <Stat value={formatKmh(3600 / pace)} unit="km/h" label="Belt speed" />}
         {incline != null && <Stat value={incline} unit="%" label="Incline" />}
-        {speed && <Stat value={speed.toFixed(1)} unit="km/h" label="Speed" />}
+        {speed && <Stat value={speed.value} unit={speed.unit} label={speed.label} />}
         {a.avgHr && <Stat value={a.avgHr} unit="bpm" label="Avg heart rate" />}
         {a.normalizedPowerW && <Stat value={a.normalizedPowerW} unit="W" label="Normalised power" />}
         {a.load != null && <Stat value={Math.round(a.load)} label="Training load" />}
@@ -108,7 +109,7 @@ async function ActivityView({ params }: Pick<PageProps<"/activities/[id]">, "par
         />
       )}
       {otherRuns.length > 0 && (
-        <Section title="Other runs that day">
+        <Section title={`Other ${sessionsWord(a.sport)} that day`}>
           <RecordedRuns runs={otherRuns} />
         </Section>
       )}
@@ -212,7 +213,7 @@ async function ActivityView({ params }: Pick<PageProps<"/activities/[id]">, "par
                 <th className="py-1 text-left font-normal">Lap</th>
                 <th className="font-normal">Time</th>
                 <th className="font-normal">Dist</th>
-                <th className="font-normal">{a.sport === "bike" ? "Power" : "Pace"}</th>
+                <th className="font-normal">{lapPower ? "Power" : a.sport === "run" ? "Pace" : a.sport === "swim" ? "/100 m" : "km/h"}</th>
                 {treadmill && <th className="font-normal">km/h</th>}
                 {lapIncline && <th className="font-normal">Incl.</th>}
                 <th className="font-normal">HR</th>
@@ -224,7 +225,7 @@ async function ActivityView({ params }: Pick<PageProps<"/activities/[id]">, "par
                   <td className="py-1.5 text-left">{i + 1}</td>
                   <td>{formatDuration(l.durationSec)}</td>
                   <td>{l.distanceM ? (l.distanceM / 1000).toFixed(2) : ""}</td>
-                  <td>{a.sport === "bike" ? (l.avgPower ? Math.round(l.avgPower) : "") : l.distanceM ? formatPace(l.durationSec / (l.distanceM / 1000)) : ""}</td>
+                  <td>{lapPower ? (l.avgPower ? Math.round(l.avgPower) : "") : (speedFor(a.sport, l.durationSec, l.distanceM)?.value ?? "")}</td>
                   {treadmill && <td>{l.distanceM && l.durationSec ? formatKmh(l.distanceM / 1000 / (l.durationSec / 3600)) : ""}</td>}
                   {lapIncline && <td>{l.inclinePct != null ? `${l.inclinePct}%` : ""}</td>}
                   <td>{l.avgHr ? Math.round(l.avgHr) : ""}</td>

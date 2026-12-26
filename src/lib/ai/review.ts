@@ -69,7 +69,7 @@ export async function weeklyReview(week?: string): Promise<number[]> {
   const previous = await getKv<LastWeeklyReview>(LAST_REVIEW_KEY);
   const redo = previous?.week === weekStart ? previous : null;
 
-  const task = `Review the athlete's training week from ${weekStart} to ${addDays(weekStart, 6)}: what was planned against what was done, load and readiness trends, and how they are tracking toward the goal.
+  const task = `Review the athlete's training week from ${weekStart} to ${addDays(weekStart, 6)}: what was planned against what was done, load and readiness trends, and how they are tracking toward the goal (or, in an open-ended plan, how their fitness and consistency are progressing).
 Then adjust next week's workouts if needed (ids from the context, dates after today). If the week's results clearly show fitness has moved (for example a threshold set run comfortably faster than target, or a power test), propose updated markers; otherwise leave markerUpdates empty.${
     redo
       ? `

@@ -2,7 +2,7 @@ import { setRunSurface } from "@/app/(app)/actions";
 import type { PlannedWorkout } from "@/db/schema";
 import { formatKmh, kmhFromPace, type RunSurface } from "@/lib/training/treadmill";
 import { stepLevel } from "@/lib/training/intensity";
-import { flattenSteps, type WorkoutType } from "@/lib/training/workout-structure";
+import { flattenSteps, type Target, type WorkoutType } from "@/lib/training/workout-structure";
 import { formatPace } from "@/lib/training/vdot";
 import { Silhouette } from "./silhouette";
 import { StepList } from "./steps";
@@ -18,7 +18,11 @@ function durationStat(sec: number | null) {
 /** The main work target of a session, e.g. "4:15 /km" at threshold. */
 function keyTarget(w: PlannedWorkout, treadmill: boolean) {
   const work = flattenSteps(w.structure).filter((s) => s.kind === "work" && s.target.type !== "none");
-  const hardest = work.sort((a, b) => (a.target.low ?? 9999) - (b.target.low ?? 9999))[0];
+  // Headline the session's main kind of target, and its hardest step: the fastest pace, or
+  // the most watts, heart rate or effort.
+  const kind = TARGET_ORDER.find((type) => work.some((s) => s.target.type === type));
+  const effort = (t: Target) => (t.type === "pace" ? -(t.low ?? t.high ?? 9999) : (t.high ?? t.low ?? 0));
+  const hardest = work.filter((s) => s.target.type === kind).sort((a, b) => effort(b.target) - effort(a.target))[0];
   if (!hardest) return null;
   const t = hardest.target;
   // On easy work the whole band matters (the slow end is fine), so show the range, slowest
@@ -31,8 +35,14 @@ function keyTarget(w: PlannedWorkout, treadmill: boolean) {
   if (t.type === "pace" && t.low) return { value: formatPace(t.low), unit: "/km", label: "Work pace" };
   if (t.type === "power" && t.low) return { value: `${Math.round(t.low)}`, unit: "W", label: t.zone ?? "Power" };
   if (t.type === "hr" && t.high) return { value: `≤${Math.round(t.high)}`, unit: "bpm", label: t.zone ?? "Heart rate" };
+  if (t.type === "rpe" && (t.low || t.high)) {
+    const value = t.low && t.high && t.low !== t.high ? `${t.low}–${t.high}` : String(t.high ?? t.low);
+    return { value, unit: undefined, label: "Effort, RPE" };
+  }
   return null;
 }
+
+const TARGET_ORDER: Target["type"][] = ["pace", "power", "hr", "rpe"];
 
 function SurfaceToggle({ surface }: { surface: RunSurface }) {
   const option = (value: RunSurface, label: string) => (

@@ -13,8 +13,56 @@ import { env } from "@/lib/env";
 import { getKv } from "@/lib/kv";
 import { getActivePlan, getMarkers, getProfile } from "@/lib/plan-store";
 import { EASY_PACE_WINDOW_DAYS, MIN_RUNS, MIN_SAMPLE_SEC } from "@/lib/training/easy-pace";
+import { activityName, activityPhrase, sportChoice } from "@/lib/training/sport";
 import { formatPace } from "@/lib/training/vdot";
+import type { AthleteZones, Zone } from "@/lib/training/zones";
 import { saveProfile, syncNow } from "../actions";
+
+const longDate = { day: "numeric", month: "long", year: "numeric" } as const;
+
+const zoneList = (zones: Zone[], unit: string) =>
+  zones.map((z, i) => (
+    <span key={z.name}>
+      {i > 0 && ", "}
+      {z.name} <span className="num">{i === 0 ? `under ${z.high + 1}` : i === zones.length - 1 ? `${z.low}+` : `${z.low}–${z.high}`}</span>
+    </span>
+  )).concat(<span key="unit"> {unit}</span>);
+
+/** Heart-rate zones, which set the targets for activities without pace or power. */
+function HeartRateNumbers({ zones }: { zones: Zone[] | null }) {
+  if (!zones) return <p className="text-[15px] text-muted">Add your max and resting heart rate, or a threshold heart rate, to get heart-rate zones.</p>;
+  return (
+    <>
+      <p className="text-[15px]">Heart-rate zones: {zoneList(zones, "bpm")}.</p>
+      <p className="mt-1 text-sm text-muted">Your sessions are set by heart rate and effort. Zones come from your threshold heart rate when you have one, otherwise from max and resting heart rate.</p>
+    </>
+  );
+}
+
+function BikeNumbers({ zones }: { zones: AthleteZones }) {
+  const power = zones.bikePower;
+  if (!power) return <HeartRateNumbers zones={zones.bikeHr} />;
+  const pick = (name: string) => power.find((z) => z.name.includes(name));
+  return (
+    <>
+      <p className="text-[15px]">
+        {(["Endurance", "Sweet spot", "Threshold", "VO2max"] as const).map((name, i) => {
+          const z = pick(name);
+          return (
+            z && (
+              <span key={name}>
+                {i > 0 && ", "}
+                {i === 0 ? name : name.toLowerCase()} <span className="num">{z.low}–{z.high}</span>
+              </span>
+            )
+          );
+        })}{" "}
+        W.
+      </p>
+      {zones.bikeHr && <p className="mt-1 text-sm text-muted">Heart-rate zones on the bike: {zoneList(zones.bikeHr, "bpm")}.</p>}
+    </>
+  );
+}
 
 export default function SettingsPage({ searchParams }: PageProps<"/settings">) {
   return (
@@ -38,6 +86,8 @@ async function Settings({ searchParams }: Pick<PageProps<"/settings">, "searchPa
       .where(gte(aiCalls.createdAt, monthStart)),
   ]);
   const m = await getMarkers(profile);
+  // The plan's activity decides which numbers lead; without a plan, all of them are shown.
+  const sport = active ? sportChoice(active.goal.sport) : null;
   const garminConfigured = !!process.env.GARMIN_API_KEY;
   const keyExpires = process.env.GARMIN_API_KEY_EXPIRES;
   const connectorUrl = env.mcpSecret ? `${env.appUrl}/api/mcp/${env.mcpSecret}` : null;
@@ -46,14 +96,16 @@ async function Settings({ searchParams }: Pick<PageProps<"/settings">, "searchPa
     <>
       <PageTitle>Settings</PageTitle>
 
-      <Section title="Goal">
+      <Section title="Plan">
         {active ? (
           <p className="text-[15px]">
-            {active.goal.name}, {formatDay(active.goal.eventDate, { day: "numeric", month: "long", year: "numeric" })}.{" "}
-            <TextLink href="/onboarding">Change goal</TextLink>
+            {active.goal.eventDate
+              ? `${active.goal.name} (${activityPhrase(active.goal)}), ${formatDay(active.goal.eventDate, longDate)}.`
+              : `${activityName(active.goal)} with no end date, since ${formatDay(active.plan.startDate, longDate)}.`}{" "}
+            <TextLink href="/onboarding">Change plan</TextLink>
           </p>
         ) : (
-          <TextLink href="/onboarding">Choose a goal</TextLink>
+          <TextLink href="/onboarding">Choose a plan</TextLink>
         )}
       </Section>
 
@@ -110,7 +162,11 @@ async function Settings({ searchParams }: Pick<PageProps<"/settings">, "searchPa
       </Section>
 
       <Section title="Your numbers">
-        {m.zones.runPaces ? (
+        {sport === "bike" ? (
+          <BikeNumbers zones={m.zones} />
+        ) : sport === "other" ? (
+          <HeartRateNumbers zones={m.zones.runHr} />
+        ) : m.zones.runPaces ? (
           <>
             <p className="text-[15px]">
               Recovery <span className="num">{formatPace(m.zones.runPaces.recovery[0])}–{formatPace(m.zones.runPaces.recovery[1])}</span>, easy{" "}
@@ -130,7 +186,7 @@ async function Settings({ searchParams }: Pick<PageProps<"/settings">, "searchPa
         )}
         {params.saved === "profile" && <p className="mt-2 text-sm text-good">Saved.</p>}
         <form action={saveProfile} className="mt-6">
-          <ProfileFields profile={profile} />
+          <ProfileFields profile={profile} sport={sport} />
           <SubmitButton pendingText="Saving…" className="mt-8 w-full py-3">
             Save
           </SubmitButton>

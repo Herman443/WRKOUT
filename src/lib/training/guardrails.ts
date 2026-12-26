@@ -1,6 +1,7 @@
 import { diffDays, weekday } from "../dates";
 import type { WeekOutline } from "./plan";
 import type { PlannedWorkoutInput } from "./planned";
+import type { GoalSport } from "./sport";
 import { isHardSession, QUALITY_TYPES, type Sport } from "./workout-structure";
 
 // Hard rules the AI's plans must satisfy. Errors are sent back to the model for a
@@ -15,26 +16,37 @@ const MAX_RAMP = 1.12;
 const RAMP_SLACK_HOURS = 0.3;
 
 export interface RaceInfo {
-  sport: Sport;
+  sport: GoalSport | Sport;
   distanceM: number | null;
+  targetTimeSec?: number | null;
 }
 
-/** Long events (marathon+, long rides) need a two-week taper. */
-function needsLongTaper(race: RaceInfo) {
-  if (!race.distanceM) return false;
-  return race.sport === "run" ? race.distanceM >= 30000 : race.distanceM >= 150000;
+/** Long events (marathon+, long rides, anything taking about three hours or more) need a two-week taper. */
+export function needsLongTaper(race: RaceInfo) {
+  if (race.sport === "run" && race.distanceM) return race.distanceM >= 30000;
+  if (race.sport === "bike" && race.distanceM) return race.distanceM >= 150000;
+  return (race.targetTimeSec ?? 0) >= 3 * 3600;
 }
 
-export function checkOutline(weeks: WeekOutline[], race: RaceInfo): GuardrailResult {
+/**
+ * Checks a plan outline. `race` is null for an open-ended plan (no taper, no race week).
+ * With `fromIndex`, the weeks before it are an earlier block given only so the ramp and
+ * deload rules carry across; only weeks from `fromIndex` on are reported.
+ */
+export function checkOutline(weeks: WeekOutline[], race: RaceInfo | null, { fromIndex = 0 }: { fromIndex?: number } = {}): GuardrailResult {
   const errors: string[] = [];
   const warnings: string[] = [];
-  if (weeks.length === 0) return { errors: ["Plan has no weeks"], warnings };
+  if (weeks.length <= fromIndex) return { errors: ["Plan has no weeks"], warnings };
+  const error = (i: number, msg: string) => i >= fromIndex && errors.push(msg);
+  const warning = (i: number, msg: string) => i >= fromIndex && warnings.push(msg);
 
   weeks.forEach((w, i) => {
-    if (w.index !== i) errors.push(`Week indexes must be consecutive from 0 (found ${w.index} at position ${i})`);
+    if (w.index !== i) error(i, `Week indexes must be consecutive: expected ${i}, found ${w.index}`);
     if (i > 0 && diffDays(weeks[i - 1].startDate, w.startDate) !== 7)
-      errors.push(`Week ${i} must start 7 days after week ${i - 1}`);
-    if (weekday(w.startDate) !== 0) errors.push(`Week ${i} must start on a Monday`);
+      error(i, `Week ${i} must start 7 days after week ${i - 1}`);
+    if (weekday(w.startDate) !== 0) error(i, `Week ${i} must start on a Monday`);
+    if (!race && (w.phase === "taper" || w.phase === "race"))
+      error(i, `Week ${i} is a ${w.phase} week, but this plan has no event; use base, build, peak or recovery`);
   });
 
   // Ramp rate: compare to the previous week, or to the last normal week after a deload.
@@ -45,22 +57,20 @@ export function checkOutline(weeks: WeekOutline[], race: RaceInfo): GuardrailRes
     if (ref && w.phase !== "taper" && w.phase !== "race") {
       const limit = ref.targetHours * MAX_RAMP + RAMP_SLACK_HOURS;
       if (w.targetHours > limit)
-        errors.push(
-          `Week ${i} jumps to ${w.targetHours} h from ${ref.targetHours} h (max ~${limit.toFixed(1)} h, ≈10 % ramp)`,
-        );
+        error(i, `Week ${i} jumps to ${w.targetHours} h from ${ref.targetHours} h (max ~${limit.toFixed(1)} h, ≈10 % ramp)`);
       if (w.targetRunKm && ref.targetRunKm && w.targetRunKm > ref.targetRunKm * MAX_RAMP + 3)
-        errors.push(`Week ${i} run volume ${w.targetRunKm} km ramps too fast from ${ref.targetRunKm} km`);
+        error(i, `Week ${i} run volume ${w.targetRunKm} km ramps too fast from ${ref.targetRunKm} km`);
     }
     if (!w.isDeload) lastNormal = w;
   }
 
   // Recovery: no more than four loading weeks in a row before the taper.
   let streak = 0;
-  for (const w of weeks) {
+  for (const [i, w] of weeks.entries()) {
     if (w.phase === "taper" || w.phase === "race") break;
     streak = w.isDeload ? 0 : streak + 1;
     if (streak > 4 && weeks.length > 6) {
-      errors.push(`Week ${w.index} is the ${streak}th loading week in a row; insert a deload every 3–4 weeks`);
+      error(i, `Week ${i} is the ${streak}th loading week in a row; insert a deload every 3–4 weeks`);
       streak = 0;
     }
   }
@@ -68,10 +78,11 @@ export function checkOutline(weeks: WeekOutline[], race: RaceInfo): GuardrailRes
     if (!w.isDeload || i === 0) return;
     const ref = lastNormalBefore(weeks, i);
     if (ref && w.targetHours > ref.targetHours * 0.85)
-      warnings.push(`Deload week ${i} is only ${pctDrop(ref.targetHours, w.targetHours)} % lighter`);
+      warning(i, `Deload week ${i} is only ${pctDrop(ref.targetHours, w.targetHours)} % lighter`);
   });
 
-  // Taper
+  // Taper: only plans toward an event have one.
+  if (!race) return { errors, warnings };
   const peak = Math.max(...weeks.map((w) => w.targetHours));
   const last = weeks[weeks.length - 1];
   if (weeks.length >= 4) {

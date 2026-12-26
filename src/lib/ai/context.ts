@@ -7,6 +7,7 @@ import { getActivePlan, getMarkers, getProfile, getWeeks, workoutsBetween } from
 import { getKv } from "../kv";
 import { acwr, fitnessSeries } from "../training/load";
 import { activeSec } from "../training/active-time";
+import { activityName, activityPhrase, speedFor } from "../training/sport";
 import { isTreadmill, paceTrusted, type RunSurface } from "../training/treadmill";
 import { formatDuration, formatPace } from "../training/vdot";
 import type { Zone } from "../training/zones";
@@ -94,11 +95,22 @@ export async function buildContext(
   if (active) {
     const { goal, plan } = active;
     out.push("\n## Goal");
-    out.push(
-      `${goal.name}: ${goal.sport}${goal.distanceM ? `, ${km(goal.distanceM)}` : ""} on ${goal.eventDate} (${Math.ceil(diffDays(today, goal.eventDate) / 7)} weeks away)` +
-        (goal.targetTimeSec ? `, target ${formatDuration(goal.targetTimeSec)}` : ""),
-    );
-    if (goal.notes) out.push(`Goal notes: ${goal.notes}`);
+    const what = activityName(goal);
+    if (goal.eventDate) {
+      out.push(
+        `${goal.name}: ${what}${goal.distanceM ? `, ${km(goal.distanceM)}` : ""} on ${goal.eventDate} (${Math.ceil(diffDays(today, goal.eventDate) / 7)} weeks away)` +
+          (goal.targetTimeSec ? `, target ${formatDuration(goal.targetTimeSec)}` : ""),
+      );
+      if (goal.notes) out.push(`Goal notes: ${goal.notes}`);
+    } else {
+      const week = Math.floor(diffDays(plan.startDate, today) / 7) + 1;
+      out.push(
+        `Open-ended ${activityPhrase(goal)} training: no event and no end date. Started ${plan.startDate}` +
+          (week >= 1 ? ` (now in week ${week})` : "") +
+          ". It continues in blocks of a few weeks; the aim is steady, sustainable progress the athlete can see.",
+      );
+      if (goal.notes) out.push(`What the athlete wants from it: ${goal.notes}`);
+    }
 
     const weeks = await getWeeks(plan.id);
     if (weeks.length) {
@@ -137,9 +149,12 @@ export async function buildContext(
     out.push("\n## Completed activities (last 28 days)");
     for (const a of recent) {
       const belt = isTreadmill(a.subSport) ? (paceTrusted(a) ? " (treadmill)" : " (treadmill, distance is the watch's guess)") : "";
+      // The watch's own activity type says what an "other" session actually was (skiing, rowing, yoga…).
+      const kind = a.sport === "other" && a.subSport ? ` (${a.subSport})` : "";
+      const speed = a.sport === "run" && !paceTrusted(a) ? null : speedFor(a.sport, activeSec(a), a.distanceM);
       out.push(
-        `- ${a.localDate} ${a.sport}${belt} "${a.name}": ${formatDuration(activeSec(a))}${a.distanceM ? `, ${km(a.distanceM)}` : ""}` +
-          (a.sport === "run" && a.distanceM && paceTrusted(a) ? `, ${formatPace(activeSec(a) / (a.distanceM / 1000))}/km` : "") +
+        `- ${a.localDate} ${a.sport}${kind}${belt} "${a.name}": ${formatDuration(activeSec(a))}${a.distanceM ? `, ${km(a.distanceM)}` : ""}` +
+          (speed ? `, ${speed.value}${speed.unit === "km/h" ? " km/h" : speed.unit}` : "") +
           (a.avgHr ? `, avg HR ${a.avgHr}` : "") +
           (a.normalizedPowerW ? `, NP ${a.normalizedPowerW} W` : "") +
           (a.load ? `, load ${Math.round(a.load)}` : "") +

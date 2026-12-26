@@ -2,16 +2,18 @@ import { Check } from "lucide-react";
 import { DayLink } from "./day-selection";
 import type { Activity, PlannedWorkout } from "@/db/schema";
 import { addDays, formatDay, WEEKDAYS } from "@/lib/dates";
+import { sessionsWord } from "@/lib/training/sport";
 import { compactDuration } from "@/lib/training/vdot";
 import { Silhouette } from "./silhouette";
 
-/** Monday–Sunday, showing recorded runs or the day's planned session. */
-export function WeekStrip({ weekStart, today, selectedDate, workouts, runs }: {
+/** Monday–Sunday, showing what was recorded or the day's planned session. */
+export function WeekStrip({ weekStart, today, selectedDate, workouts, done }: {
   weekStart: string;
   today: string;
   selectedDate: string;
   workouts: PlannedWorkout[];
-  runs: Pick<Activity, "id" | "localDate" | "name" | "durationSec" | "distanceM" | "startTime">[];
+  /** Activities recorded this week, any sport */
+  done: Pick<Activity, "id" | "localDate" | "sport" | "name" | "durationSec" | "distanceM" | "startTime">[];
 }) {
   const dates = WEEKDAYS.map((_, i) => addDays(weekStart, i));
   return (
@@ -20,10 +22,14 @@ export function WeekStrip({ weekStart, today, selectedDate, workouts, runs }: {
         const date = addDays(weekStart, i);
         const day = workouts.filter((w) => w.date === date && w.status !== "skipped");
         const main = day.find((w) => w.sport !== "strength") ?? day[0];
-        const dayRuns = runs.filter((run) => run.localDate === date);
-        const run = dayRuns[0];
-        const done = !!run || main?.status === "completed";
-        const faded = main?.status === "missed" || (date < today && !done);
+        // Strength work alone doesn't stand in for a planned session that is still to do.
+        const dayDone = done.filter((a) => a.localDate === date);
+        const training = dayDone.filter((a) => a.sport !== "strength");
+        const shown = training.length ? training : main ? [] : dayDone;
+        const first = shown[0];
+        const isDone = !!first || main?.status === "completed";
+        const faded = main?.status === "missed" || (date < today && !isDone);
+        const sameSport = shown.every((a) => a.sport === first?.sport);
         return (
           <li key={date}>
             <DayLink
@@ -38,9 +44,13 @@ export function WeekStrip({ weekStart, today, selectedDate, workouts, runs }: {
                 <span className="num text-xl text-ink">{Number(date.slice(8))}</span>
               </div>
               <div className="mt-auto">
-                {run ? (
+                {first ? (
                   <div className="num text-center text-xs">
-                    {dayRuns.length > 1 ? `${dayRuns.length} runs` : run.distanceM ? `${(run.distanceM / 1000).toFixed(1)} km` : compactDuration(run.durationSec)}
+                    {shown.length > 1
+                      ? `${shown.length} ${sameSport ? sessionsWord(first.sport) : "sessions"}`
+                      : first.distanceM
+                        ? `${(first.distanceM / 1000).toFixed(1)} km`
+                        : compactDuration(first.durationSec)}
                   </div>
                 ) : main ? (
                   <Silhouette
@@ -56,7 +66,7 @@ export function WeekStrip({ weekStart, today, selectedDate, workouts, runs }: {
                 )}
               </div>
               <div className="mt-1 flex h-3.5 items-center justify-center text-good">
-                {done && <Check size={14} strokeWidth={3} aria-label="Done" />}
+                {isDone && <Check size={14} strokeWidth={3} aria-label="Done" />}
               </div>
             </DayLink>
           </li>

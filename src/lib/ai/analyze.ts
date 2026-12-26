@@ -5,7 +5,8 @@ import { db } from "@/db";
 import { activities, analyses, plannedWorkouts } from "@/db/schema";
 import { activeSec } from "../training/active-time";
 import { averageIncline, isTreadmill, treadmillCorrection } from "../training/treadmill";
-import { formatDuration, formatPace } from "../training/vdot";
+import { speedFor } from "../training/sport";
+import { formatDuration } from "../training/vdot";
 import { changeSetSchema } from "../training/changes";
 import { getActivePlan, proposeChange } from "../plan-store";
 import { sendPush } from "../push";
@@ -23,14 +24,15 @@ const analysisSchema = z.object({
 
 function describeActivity(a: typeof activities.$inferSelect) {
   const runSec = activeSec(a);
-  const pace = a.sport === "run" && a.distanceM ? `, avg pace ${formatPace(runSec / (a.distanceM / 1000))}/km` : "";
+  const avg = speedFor(a.sport, runSec, a.distanceM);
+  const pace = avg ? `, avg ${avg.label.toLowerCase()} ${avg.value}${avg.unit === "km/h" ? " km/h" : avg.unit}` : "";
   const lines = [
     `${a.localDate} ${a.sport}${a.subSport ? ` (${a.subSport})` : ""}: "${a.name}"`,
     `Duration ${formatDuration(runSec)}${a.durationSec - runSec >= 60 ? ` (${formatDuration(a.durationSec)} elapsed incl. pauses)` : ""}` +
       (a.distanceM ? `, ${(a.distanceM / 1000).toFixed(2)} km` : "") +
       pace +
       (a.elevationGainM ? `, +${Math.round(a.elevationGainM)} m` : "") +
-      (pace ? ". This pace is distance over lap timer time; Strava's and Garmin's own average pace use moving time and can be faster, so quote this one" : ""),
+      (pace ? `. This ${avg!.label.toLowerCase()} is distance over lap timer time; Garmin's own average uses moving time and can be faster, so quote this one` : ""),
     [
       a.avgHr && `avg HR ${a.avgHr}`,
       a.maxHr && `max HR ${a.maxHr}`,
@@ -49,7 +51,8 @@ function describeActivity(a: typeof activities.$inferSelect) {
         a.laps
           .slice(0, 40)
           .map((l, i) => {
-            const p = l.distanceM ? ` ${formatPace(l.durationSec / (l.distanceM / 1000))}/km` : "";
+            const s = speedFor(a.sport, l.durationSec, l.distanceM);
+            const p = s ? ` ${s.value}${s.unit === "km/h" ? " km/h" : s.unit}` : "";
             return `${i + 1}) ${formatDuration(l.durationSec)}, ${Math.round(l.distanceM)} m${p}${l.avgHr ? `, ${Math.round(l.avgHr)} bpm` : ""}${l.avgPower ? `, ${Math.round(l.avgPower)} W` : ""}`;
           })
           .join("; "),

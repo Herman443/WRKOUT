@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import { addDays, diffDays, startOfWeek, weekday } from "../dates";
 import { changesOverlap, classifyChanges, mergeChanges, type ChangeOp } from "./changes";
 import { computeCompliance } from "./compliance";
-import { checkOutline, checkWeek } from "./guardrails";
+import { checkOutline, checkWeek, needsLongTaper } from "./guardrails";
 import { acwr, activityLoad, fitnessSeries } from "./load";
 import { matchActivity } from "./matching";
 import type { WeekOutline } from "./plan";
 import type { PlannedLite, PlannedWorkoutInput } from "./planned";
+import { activityName, activityPhrase, openPlanNeedsMore, sessionLabel, speedFor } from "./sport";
 import { predictRaceTime, trainingPaces, vdotFromRace, vdotFromEasyPace } from "./vdot";
 import { hrZonesFromLthr, powerZones } from "./zones";
 import { structureTotals, type Step } from "./workout-structure";
@@ -208,6 +209,61 @@ describe("guardrails: outline", () => {
   it("requires a taper", () => {
     const r = checkOutline(outline([5, 5.5, 6, 4.5, 6.3, 6.8, 7], [3]), race);
     expect(r.errors.some((e) => e.includes("Race week"))).toBe(true);
+  });
+  it("gives long events by time a two-week taper", () => {
+    expect(needsLongTaper({ sport: "other", distanceM: 50000, targetTimeSec: 4 * 3600 })).toBe(true);
+    expect(needsLongTaper({ sport: "other", distanceM: 10000, targetTimeSec: 3600 })).toBe(false);
+    expect(needsLongTaper({ sport: "run", distanceM: 42195 })).toBe(true);
+  });
+});
+
+describe("guardrails: open-ended outline", () => {
+  const open = (hours: number[], deloads: number[], startDate = "2026-11-16") =>
+    outline(hours, deloads, startDate).map((w) => ({ ...w, phase: (w.isDeload ? "recovery" : "base") as WeekOutline["phase"] }));
+  it("needs no taper or race week", () => {
+    const r = checkOutline(open([5, 5.5, 6, 4.5, 6, 6.5, 7, 5], [3, 7]), null);
+    expect(r).toEqual({ errors: [], warnings: [] });
+  });
+  it("rejects race and taper weeks", () => {
+    const r = checkOutline(outline([5, 5.5, 6, 4.5, 6, 5, 4], [3]), null);
+    expect(r.errors.some((e) => e.includes("no event"))).toBe(true);
+  });
+  it("checks a new block against the weeks before it, reporting only the new ones", () => {
+    const before = open([5, 5.5, 6, 4.5, 6, 6.5, 7, 5], [3, 7]);
+    // A loading week in the earlier block that broke the ramp is not reported again.
+    before[1].targetHours = 9;
+    const next = open([6.5, 7, 7.5, 5], [3], addDays(before.at(-1)!.startDate, 7)).map((w, i) => ({ ...w, index: before.length + i }));
+    expect(checkOutline([...before, ...next], null, { fromIndex: before.length }).errors).toEqual([]);
+    next[0].targetHours = 9;
+    const r = checkOutline([...before, ...next], null, { fromIndex: before.length });
+    expect(r.errors).toEqual([expect.stringContaining("Week 8 jumps to 9 h from 7 h")]);
+  });
+});
+
+describe("sports", () => {
+  it("names the activity, using the athlete's own words for other sports", () => {
+    expect(activityName({ sport: "run" })).toBe("Running");
+    expect(activityName({ sport: "other", activity: " Cross-country skiing " })).toBe("Cross-country skiing");
+    expect(activityName({ sport: "other", activity: "" })).toBe("Training");
+    expect(activityPhrase({ sport: "bike" })).toBe("cycling");
+    expect(activityPhrase({ sport: "other", activity: "CrossFit" })).toBe("CrossFit");
+  });
+  it("labels other sessions by the plan's activity", () => {
+    expect(sessionLabel("other", { sport: "other", activity: "Rowing" })).toBe("Rowing");
+    expect(sessionLabel("other", { sport: "run" })).toBe("Session");
+    expect(sessionLabel("bike", { sport: "other", activity: "Rowing" })).toBe("Ride");
+  });
+  it("reads speed the way each sport does", () => {
+    expect(speedFor("run", 1500, 5000)).toEqual({ value: "5:00", unit: "/km", label: "Pace" });
+    expect(speedFor("swim", 900, 500)).toEqual({ value: "3:00", unit: "/100m", label: "Pace" });
+    expect(speedFor("other", 3600, 15000)).toEqual({ value: "15.0", unit: "km/h", label: "Speed" });
+    expect(speedFor("bike", 3600, null)).toBeNull();
+  });
+  it("extends an open-ended plan three weeks before it runs out", () => {
+    expect(openPlanNeedsMore(null, "2026-12-25")).toBe(true);
+    // Last week runs 4–10 January: 16 days ahead of Christmas Day, under the 21-day lookahead.
+    expect(openPlanNeedsMore("2027-01-04", "2026-12-25")).toBe(true);
+    expect(openPlanNeedsMore("2027-01-18", "2026-12-25")).toBe(false);
   });
 });
 

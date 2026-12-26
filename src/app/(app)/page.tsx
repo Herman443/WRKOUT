@@ -14,6 +14,7 @@ import { requireSession } from "@/lib/auth";
 import { addDays, dateRange, formatDay, localTime, startOfWeek, todayLocal } from "@/lib/dates";
 import { getKv } from "@/lib/kv";
 import { getActivePlan, workoutsBetween } from "@/lib/plan-store";
+import { activityName, activityPhrase, goalSessionSport, sessionLabel } from "@/lib/training/sport";
 import { paceTrusted, type RunSurface } from "@/lib/training/treadmill";
 import { formatDuration } from "@/lib/training/vdot";
 import { retryPlan } from "./actions";
@@ -31,11 +32,13 @@ async function Today() {
   const today = todayLocal();
   const weekStart = startOfWeek(today);
   const weekEnd = addDays(weekStart, 6);
-  const [active, runs] = await Promise.all([
+  // Everything recorded this week, whatever the sport.
+  const [active, done] = await Promise.all([
     getActivePlan(),
     db.select({
       id: activities.id,
       localDate: activities.localDate,
+      sport: activities.sport,
       name: activities.name,
       durationSec: activities.durationSec,
       distanceM: activities.distanceM,
@@ -44,11 +47,11 @@ async function Today() {
       subSport: activities.subSport,
       extra: activities.extra,
     }).from(activities)
-      .where(and(eq(activities.sport, "run"), between(activities.localDate, weekStart, today)))
+      .where(between(activities.localDate, weekStart, today))
       .orderBy(desc(activities.startTime)),
   ]);
   const dateLine = formatDay(today, { weekday: "long", day: "numeric", month: "long" });
-  const hasCompletedRun = runs.some((run) => run.localDate === today);
+  const doneToday = done.filter((a) => a.localDate === today);
   type Workouts = Parameters<typeof WeekStrip>[0]["workouts"];
   const nextWorkoutCard = (next: Workouts[number], surface?: RunSurface) => (
     <article className="session-feature mt-4">
@@ -60,13 +63,12 @@ async function Today() {
     </article>
   );
   const daySessions = (workouts: Workouts, surface?: RunSurface, selectedDate = today, upcoming: Workouts = []) => {
-    const dayRuns = runs.filter((run) => run.localDate === selectedDate);
-    const hasCompletedRun = dayRuns.length > 0;
+    const dayDone = done.filter((a) => a.localDate === selectedDate);
     const dayWorkouts = workouts.filter((workout) =>
       workout.date === selectedDate && workout.status !== "skipped" &&
-      !dayRuns.some((run) => run.id === workout.activityId)
+      !dayDone.some((a) => a.id === workout.activityId)
     );
-    const title = dayWorkouts.length ? "Sessions" : hasCompletedRun
+    const title = dayWorkouts.length ? "Sessions" : dayDone.length
       ? selectedDate === today ? "Completed today" : "Completed sessions"
       : "Rest day";
     // On a rest day, point ahead to the next session still to do.
@@ -77,17 +79,17 @@ async function Today() {
       <section className="mt-1">
         <h1 className="text-lg font-semibold">{title}</h1>
         <div className="mt-2 space-y-2">
-          {dayRuns.map((run) => {
-            const { hour, minute } = localTime(run.startTime);
+          {dayDone.map((a) => {
+            const { hour, minute } = localTime(a.startTime);
             return (
-              <Link key={run.id} href={`/activities/${run.id}`} className="block rounded-2xl">
+              <Link key={a.id} href={`/activities/${a.id}`} className="block rounded-2xl">
                 <Panel>
-                  <h2 className="text-xl font-semibold">{run.name}</h2>
+                  <h2 className="text-xl font-semibold">{a.name}</h2>
                   <p className="text-sm text-muted">
-                    {hour}:{String(minute).padStart(2, "0")} · {formatDuration(run.durationSec)}
-                    {run.distanceM ? ` · ${(run.distanceM / 1000).toFixed(1)} km` : ""}
+                    {hour}:{String(minute).padStart(2, "0")} · {formatDuration(a.durationSec)}
+                    {a.distanceM ? ` · ${(a.distanceM / 1000).toFixed(1)} km` : ""}
                   </p>
-                  <PaceProfile laps={run.laps} estimated={!paceTrusted(run)} />
+                  {a.sport === "run" && <PaceProfile laps={a.laps} estimated={!paceTrusted(a)} />}
                 </Panel>
               </Link>
             );
@@ -109,7 +111,7 @@ async function Today() {
       </section>
     );
   };
-  const completedRunHero = hasCompletedRun ? daySessions([]) : null;
+  const completedHero = doneToday.length ? daySessions([]) : null;
   const days = dateRange(weekStart, weekEnd);
   const dayOptions = (workouts: Workouts, surface?: RunSurface, readiness?: ReactNode, upcoming: Workouts = []) =>
     Object.fromEntries(days.map((date) => [date, <div key={date}>
@@ -121,19 +123,20 @@ async function Today() {
     </div>]));
   const weekOverview = (workouts: Workouts) => (
     <Section title="This week" action={active && <TextLink href="/plan">Full plan</TextLink>}>
-      <WeekStrip weekStart={weekStart} today={today} selectedDate={today} workouts={workouts} runs={runs} />
+      <WeekStrip weekStart={weekStart} today={today} selectedDate={today} workouts={workouts} done={done} />
     </Section>
   );
 
   if (!active) {
     return (
       <>
-        <DaySelection days={dayOptions([])}>{completedRunHero || <PageTitle sub={dateLine}>Set a goal to get your plan</PageTitle>}</DaySelection>
+        <DaySelection days={dayOptions([])}>{completedHero || <PageTitle sub={dateLine}>Choose a plan to get started</PageTitle>}</DaySelection>
         <p className="mt-3 max-w-prose text-muted">
-          Pick a race or event, tell the coach about your week and your current speed, and it builds the training up to race day.
+          Pick an event, or just an activity to keep training for. Tell the coach about your week and where you are now, and it
+          builds the training around it.
         </p>
         <Link href="/onboarding" className="mt-6 inline-block rounded-xl bg-ink px-5 py-3 font-medium text-fog">
-          Choose a goal
+          Choose a plan
         </Link>
         {weekOverview([])}
       </>
@@ -144,13 +147,14 @@ async function Today() {
   if (plan.status === "generating" || plan.status === "failed") {
     return (
       <>
-        <DaySelection days={dayOptions([])}>{completedRunHero || (
+        <DaySelection days={dayOptions([])}>{completedHero || (
           <PageTitle sub={dateLine}>{plan.status === "failed" ? "The plan could not be built" : "Building your plan"}</PageTitle>
         )}</DaySelection>
         {plan.status === "generating" ? (
           <>
             <p className="mt-3 max-w-prose text-muted">
-              Your coach is laying out the weeks to {goal.name}, then the first two weeks of sessions. This usually takes 3–6 minutes.
+              Your coach is laying out {goal.eventDate ? `the weeks to ${goal.name}` : `the first weeks of your ${activityPhrase(goal)} training`}, then
+              the first two weeks of sessions. This usually takes 3–6 minutes.
             </p>
             <div className="mt-8 flex h-20 items-end gap-1.5" aria-hidden>
               {[34, 50, 70, 50, 86, 34, 50, 100, 34].map((h, i) => (
@@ -177,13 +181,23 @@ async function Today() {
     getKv<RunSurface>("run_surface").then((s) => s ?? "outdoor"),
     db.select().from(plannedWorkouts).where(and(
       eq(plannedWorkouts.planId, plan.id), gte(plannedWorkouts.date, today),
-      lte(plannedWorkouts.date, goal.eventDate), eq(plannedWorkouts.status, "planned"),
+      goal.eventDate ? lte(plannedWorkouts.date, goal.eventDate) : undefined, eq(plannedWorkouts.status, "planned"),
     )).orderBy(asc(plannedWorkouts.date), asc(plannedWorkouts.createdAt)).limit(30),
   ]);
   const next = upcoming.find((w) => w.date > today);
   const todays = week.filter((w) => w.date === today && w.status !== "skipped");
-  const main = hasCompletedRun ? undefined : todays.find((w) => w.status === "planned" && w.sport === "run");
-  const otherWorkouts = todays.filter((w) => w.id !== main?.id && (!hasCompletedRun || w.status !== "completed" || w.sport !== "run"));
+  // Today's main session: the plan's own activity first, then anything but strength. A sport
+  // already trained today doesn't lead again (its session may just not be matched yet).
+  const planSport = goalSessionSport(goal);
+  const doneSports = new Set(doneToday.map((a) => a.sport));
+  const candidates = todays.filter((w) => w.status === "planned" && !doneSports.has(w.sport));
+  const main =
+    candidates.find((w) => w.sport === planSport) ??
+    candidates.find((w) => w.sport !== "strength") ??
+    (doneToday.length ? undefined : candidates[0]);
+  const otherWorkouts = todays.filter(
+    (w) => w.id !== main?.id && (main || w.status !== "completed" || !doneToday.some((a) => a.id === w.activityId)),
+  );
 
   return (
     <>
@@ -193,20 +207,25 @@ async function Today() {
           {<Suspense><TodayReadiness today={today} /></Suspense>}
         </div>
 
-        {completedRunHero ?? (main ? (
+        {main ? (
           <article className="session-feature mt-4">
             <Link href={`/workout/${main.id}`}>
               <h1 className="text-[30px] leading-tight font-semibold tracking-tight">{main.title}</h1>
             </Link>
-            <p className="mt-1 text-muted">{main.key ? "Key session" : sessionKind(main.type)}</p>
+            <p className="mt-1 text-muted">
+              {main.key ? "Key session" : sessionKind(main.type)}
+              {main.sport !== planSport && main.sport !== "strength" ? `, ${sessionLabel(main.sport, goal).toLowerCase()}` : ""}
+            </p>
             <WorkoutHero workout={main} surface={surface} />
-            <div className="mt-6">
-              <StartTreadmill workoutId={main.id} quiet={surface !== "treadmill"}>
-                Start on the treadmill
-              </StartTreadmill>
-            </div>
+            {main.sport === "run" && (
+              <div className="mt-6">
+                <StartTreadmill workoutId={main.id} quiet={surface !== "treadmill"}>
+                  Start on the treadmill
+                </StartTreadmill>
+              </div>
+            )}
           </article>
-        ) : next ? nextWorkoutCard(next, surface) : (
+        ) : completedHero ?? (next ? nextWorkoutCard(next, surface) : (
           <h1 className="mt-1 text-[30px] leading-tight font-semibold tracking-tight">{todays.length ? "Today’s sessions" : "Rest day"}</h1>
         ))}
         {otherWorkouts.length > 0 && (
@@ -231,7 +250,9 @@ async function Today() {
         </Link>
       </p>
       <p className="mt-3 text-sm text-muted">
-        {goal.name}, {formatDay(goal.eventDate, { day: "numeric", month: "long", year: "numeric" })}
+        {goal.eventDate
+          ? `${goal.name}, ${formatDay(goal.eventDate, { day: "numeric", month: "long", year: "numeric" })}`
+          : `${activityName(goal)}, no end date`}
       </p>
     </>
   );

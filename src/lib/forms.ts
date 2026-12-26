@@ -7,6 +7,7 @@ export const PR_DISTANCES = [
   { key: "marathon", label: "Marathon", distanceM: 42195 },
 ] as const;
 
+/** Event distances offered per activity; "other" activities type their own, if they have one. */
 export const GOAL_DISTANCES = {
   run: [
     { label: "5K", value: 5000 },
@@ -19,4 +20,8 @@ export const GOAL_DISTANCES = {
     { label: "Gran fondo 160 km", value: 160000 },
     { label: "Time trial 40 km", value: 40000 },
   ],
+  other: [],
 } as const;
+
+/** The distance preselected when the activity changes. */
+export const DEFAULT_GOAL_DISTANCE = { run: "21097", bike: "100000", other: "" } as const;

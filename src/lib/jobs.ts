@@ -117,7 +117,7 @@ async function onFinalFailure(kind: JobKind, payload: Record<string, unknown>, m
 
 // Handlers are imported lazily so this module stays light for callers that only enqueue.
 async function loadHandlers(): Promise<Record<JobKind, Handler>> {
-  const [{ generateMacroPlan, detailWeeks }, { analyzeActivity }, { weeklyReview }, { handleCoachNote }] = await Promise.all([
+  const [{ generateMacroPlan, extendOpenPlan, detailWeeks }, { analyzeActivity }, { weeklyReview }, { handleCoachNote }] = await Promise.all([
     import("./ai/plan"),
     import("./ai/analyze"),
     import("./ai/review"),
@@ -127,6 +127,11 @@ async function loadHandlers(): Promise<Record<JobKind, Handler>> {
     macro_plan: async (p) => {
       const planId = String(p.planId);
       const weeks = await generateMacroPlan(planId);
+      if (weeks.length) await enqueue("detail_weeks", { planId, weekIndexes: weeks });
+    },
+    extend_plan: async (p) => {
+      const planId = String(p.planId);
+      const weeks = await extendOpenPlan(planId);
       if (weeks.length) await enqueue("detail_weeks", { planId, weekIndexes: weeks });
     },
     detail_weeks: async (p) => detailWeeks(String(p.planId), (p.weekIndexes as number[]) ?? []),

@@ -10,6 +10,7 @@ import { getKv, setKv } from "./kv";
 import { enqueue, hasOpenJob, kickWorker } from "./jobs";
 import { getActivePlan, getWeeks, workoutsBetween } from "./plan-store";
 import { sendPush } from "./push";
+import { isOpenEnded, openPlanNeedsMore } from "./training/sport";
 import { formatDuration } from "./training/vdot";
 
 /** Everything the 15-minute scheduler does. Each step is independent and failure-tolerant. */
@@ -124,6 +125,21 @@ export async function tick(now = new Date()) {
       await setKv("weekly_review_redo_for", newest);
       await enqueue("weekly_review", { planId: active.plan.id, week: last.week });
       return `redo for ${late.length} late activit${late.length === 1 ? "y" : "ies"}`;
+    });
+  }
+
+  // An open-ended plan gets its next block of weeks before the outline runs out. One try a
+  // day per block, so a failing extension doesn't call the coach every 15 minutes.
+  if (active?.plan.status === "active" && isOpenEnded(active.goal)) {
+    await step("extend", async () => {
+      const last = (await getWeeks(active.plan.id)).at(-1)?.startDate ?? null;
+      if (!openPlanNeedsMore(last, today)) return null;
+      const tried = await getKv<{ after: string | null; date: string }>("open_plan_extend");
+      if (tried && tried.after === last && tried.date === today) return "tried today";
+      if ((await hasOpenJob("extend_plan")) || (await hasOpenJob("macro_plan"))) return "queued";
+      await setKv("open_plan_extend", { after: last, date: today });
+      await enqueue("extend_plan", { planId: active.plan.id });
+      return `extending after ${last}`;
     });
   }
 

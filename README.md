@@ -1,8 +1,8 @@
 # WRKOUT
 
-A private, phone-first training app. You pick a race, describe your week and how fast you are, and Claude builds a periodised plan up to race day. Every session you record on your Garmin is logged and analysed automatically, the plan adapts, and you get push notifications.
+A private, phone-first training app. You pick an activity (running, cycling or any other sport, in your own words) and either an event or no end date, describe your week and where you are now, and Claude builds the plan. Every session you record on your Garmin is logged and analysed automatically, the plan adapts, and you get push notifications.
 
-- **Plans** — macro plan (base → build → peak → taper) for every week to race day, with full structured workouts written about two weeks ahead so they fit how training is actually going.
+- **Plans** — for an event, a macro plan (base → build → peak → taper) for every week to event day. With no end date, an open-ended plan: Claude plans eight weeks, adds four more before they run out, and the Plan page shows weekly hours, sessions done and fitness instead of a countdown. Either way, full structured workouts are written about two weeks ahead so they fit how training is actually going.
 - **Paces and zones** — Daniels VDOT paces from your race times (or zone 2 pace), Friel heart-rate zones, Coggan power zones.
 - **Automatic analysis** — new Garmin activities are pulled every 15 minutes, matched to the plan, scored for compliance and analysed by Claude. Small adjustments to the next days are applied automatically; bigger ones wait for your OK.
 - **Weekly review** every Sunday evening, which can also propose updated paces/zones.
@@ -73,7 +73,7 @@ You need: a GitHub repo (this one), and free Vercel and Supabase accounts. You a
     - Then ask Claude about your training. Connectors sync to the phone app.
     - The URL is the only credential. To revoke it, change `MCP_SECRET`.
 
-Then open the app and choose a goal. Building the plan takes a few minutes, and you'll get a notification when it's ready.
+Then open the app and choose a plan. Building the plan takes a few minutes, and you'll get a notification when it's ready.
 
 ### Checking the integrations
 
@@ -141,7 +141,7 @@ npm run dev
 
 1. `db:local` starts an embedded Postgres (PGlite) on port 54322. For it, set `DATABASE_URL=postgres://postgres:postgres@127.0.0.1:54322/postgres` and `DATABASE_POOL_MAX=1`. All connections share one PGlite session, so a process killed mid-transaction can leave work uncommitted. If local data looks wrong, restart `db:local`.
 2. `db:migrate` creates the tables. Run it in another terminal.
-3. `seed:demo` (optional) fills the database with a demo plan, activities and a proposal.
+3. `seed:demo` (optional) fills the database with a demo plan, activities and a proposal. By default it's a half marathon. `npm run seed:demo -- --open --activity="Cross-country skiing"` seeds a skiing plan with no end date instead; each flag works on its own too.
 4. `dev` starts the app.
 
 Other commands:
@@ -163,5 +163,5 @@ Current spend is shown in Settings. To use a cheaper model, set `COACH_MODEL=cla
 
 - Workouts aren't pushed to the watch: the Garmin Personal API is read-only. Options are Garmin's Starter tier (Training API, meant for organisations) or exporting .FIT workouts.
 - The Garmin key must be renewed at least yearly.
-- Swimming and triathlon are modelled in the data (sport `swim`, workout type `brick`) but not yet planned for.
+- Sports other than running and cycling are planned by heart rate and effort. The app has no pace or power zones for them, and the watch records most of them as sport `other`. Triathlon is modelled in the data (workout type `brick`) but can't be chosen yet.
 - Supabase pauses free projects after a week without activity. The 15-minute scheduler keeps it awake.

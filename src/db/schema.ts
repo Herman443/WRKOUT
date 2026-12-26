@@ -4,6 +4,7 @@ import type { Lap } from "@/lib/training/compliance";
 import type { MacroPlan } from "@/lib/training/plan";
 import type { Segment } from "@/lib/training/treadmill-live";
 import type { RaceResult } from "@/lib/training/vdot";
+import type { GoalSport } from "@/lib/training/sport";
 import type { Sport, Step } from "@/lib/training/workout-structure";
 
 // Everything lives in its own schema so Supabase's auto-generated Data API (which only
@@ -58,9 +59,12 @@ export const athleteProfile = app.table("athlete_profile", {
 
 export const goals = app.table("goals", {
   id: uuid("id").primaryKey().defaultRandom(),
-  sport: text("sport").$type<"run" | "bike" | "swim" | "triathlon">().notNull(),
+  sport: text("sport").$type<GoalSport>().notNull(),
+  /** The athlete's own name for what they train when `sport` is "other", e.g. "Cross-country skiing" */
+  activity: text("activity"),
   name: text("name").notNull(),
-  eventDate: date("event_date").notNull(),
+  /** Null for an open-ended plan: no event, the plan keeps rolling and tracks progress */
+  eventDate: date("event_date"),
   distanceM: integer("distance_m"),
   targetTimeSec: integer("target_time_sec"),
   status: text("status").$type<"active" | "archived" | "completed">().default("active").notNull(),
@@ -75,7 +79,8 @@ export const plans = app.table("plans", {
     .notNull(),
   status: text("status").$type<"generating" | "active" | "archived" | "failed">().default("generating").notNull(),
   startDate: date("start_date").notNull(),
-  endDate: date("end_date").notNull(),
+  /** Null while the plan is open-ended */
+  endDate: date("end_date"),
   summary: text("summary"),
   macro: jsonb("macro").$type<Pick<MacroPlan, "phases" | "summary">>(),
   predictedFinishSec: integer("predicted_finish_sec"),
@@ -264,6 +269,7 @@ export const kv = app.table("kv", {
 
 export type JobKind =
   | "macro_plan"
+  | "extend_plan"
   | "detail_weeks"
   | "analyze_activity"
   | "weekly_review"

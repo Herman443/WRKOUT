@@ -7,10 +7,11 @@ import { SubmitButton } from "@/components/submit-button";
 import { Panel, Skeleton, StartTreadmill, inputClass } from "@/components/ui";
 import { WorkoutHero } from "@/components/workout-hero";
 import { db } from "@/db";
-import { activities, plannedWorkouts } from "@/db/schema";
+import { activities, goals, plannedWorkouts, plans } from "@/db/schema";
 import { requireSession } from "@/lib/auth";
 import { addDays, formatDay, startOfWeek, todayLocal } from "@/lib/dates";
 import { getKv } from "@/lib/kv";
+import { sessionLabel } from "@/lib/training/sport";
 import type { RunSurface } from "@/lib/training/treadmill";
 import { formatDuration } from "@/lib/training/vdot";
 import { moveWorkout, setWorkoutStatus } from "../../actions";
@@ -23,17 +24,21 @@ export default function WorkoutPage({ params }: PageProps<"/workout/[id]">) {
   );
 }
 
-const SPORT: Record<string, string> = { run: "Run", bike: "Ride", swim: "Swim", strength: "Strength", other: "Session" };
-
 async function Workout({ params }: Pick<PageProps<"/workout/[id]">, "params">) {
   await requireSession();
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
-  const [[w], savedSurface] = await Promise.all([
-    db.select().from(plannedWorkouts).where(eq(plannedWorkouts.id, id)),
+  const [[row], savedSurface] = await Promise.all([
+    db
+      .select({ w: plannedWorkouts, goal: { sport: goals.sport, activity: goals.activity } })
+      .from(plannedWorkouts)
+      .innerJoin(plans, eq(plannedWorkouts.planId, plans.id))
+      .innerJoin(goals, eq(plans.goalId, goals.id))
+      .where(eq(plannedWorkouts.id, id)),
     getKv<RunSurface>("run_surface"),
   ]);
-  if (!w) notFound();
+  if (!row) notFound();
+  const { w, goal } = row;
   const [activity] = w.activityId ? await db.select().from(activities).where(eq(activities.id, w.activityId)) : [];
   const surface = savedSurface ?? "outdoor";
   const today = todayLocal();
@@ -46,7 +51,7 @@ async function Workout({ params }: Pick<PageProps<"/workout/[id]">, "params">) {
         <ChevronLeft size={18} aria-hidden /> Today
       </Link>
       <p className="mt-3 text-sm text-muted">
-        {formatDay(w.date, { weekday: "long", day: "numeric", month: "long" })}, {SPORT[w.sport] ?? w.sport}
+        {formatDay(w.date, { weekday: "long", day: "numeric", month: "long" })}, {sessionLabel(w.sport, goal)}
         {w.key ? ", key session" : ""}
       </p>
       <h1 className="mt-0.5 text-[30px] leading-tight font-semibold tracking-tight">{w.title}</h1>
