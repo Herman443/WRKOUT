@@ -8,7 +8,7 @@ import { db } from "@/db";
 import { aiCalls } from "@/db/schema";
 import { logout } from "@/app/login/actions";
 import { requireSession } from "@/lib/auth";
-import { formatDay, todayLocal } from "@/lib/dates";
+import { formatDay, TIMEZONE, todayLocal } from "@/lib/dates";
 import { env } from "@/lib/env";
 import { getKv } from "@/lib/kv";
 import { getActivePlan, getMarkers, getProfile } from "@/lib/plan-store";
@@ -16,7 +16,10 @@ import { EASY_PACE_WINDOW_DAYS, MIN_RUNS, MIN_SAMPLE_SEC } from "@/lib/training/
 import { activityName, activityPhrase, sportChoice } from "@/lib/training/sport";
 import { formatPace } from "@/lib/training/vdot";
 import type { AthleteZones, Zone } from "@/lib/training/zones";
-import { saveProfile, syncNow } from "../actions";
+import { SYNC_DAYS, type SyncStatus } from "@/lib/intervals/sync";
+import { saveProfile, sendWorkoutsNow, syncNow } from "../actions";
+
+const oslo = (at: number) => new Date(at).toLocaleString("en-GB", { timeZone: TIMEZONE, dateStyle: "medium", timeStyle: "short" });
 
 const longDate = { day: "numeric", month: "long", year: "numeric" } as const;
 
@@ -76,10 +79,11 @@ async function Settings({ searchParams }: Pick<PageProps<"/settings">, "searchPa
   await requireSession();
   const params = await searchParams;
   const monthStart = new Date(`${todayLocal().slice(0, 7)}-01T00:00:00Z`);
-  const [profile, active, lastPoll, [usage]] = await Promise.all([
+  const [profile, active, lastPoll, sendStatus, [usage]] = await Promise.all([
     getProfile(),
     getActivePlan(),
     getKv<{ at: number }>("garmin_last_poll"),
+    getKv<SyncStatus>("intervals_status"),
     db
       .select({ cost: sql<number>`coalesce(sum(${aiCalls.costUsd}), 0)`, calls: sql<number>`count(*)` })
       .from(aiCalls)
@@ -90,6 +94,7 @@ async function Settings({ searchParams }: Pick<PageProps<"/settings">, "searchPa
   const sport = active ? sportChoice(active.goal.sport) : null;
   const garminConfigured = !!process.env.GARMIN_API_KEY;
   const keyExpires = process.env.GARMIN_API_KEY_EXPIRES;
+  const intervalsOn = !!env.intervalsApiKey;
   const connectorUrl = env.mcpSecret ? `${env.appUrl}/api/mcp/${env.mcpSecret}` : null;
 
   return (
@@ -123,7 +128,7 @@ async function Settings({ searchParams }: Pick<PageProps<"/settings">, "searchPa
             </div>
             <p className="mt-1 text-sm text-muted">
               {garminConfigured
-                ? `Checked ${lastPoll ? new Date(lastPoll.at).toLocaleString("en-GB", { timeZone: "Europe/Oslo", dateStyle: "medium", timeStyle: "short" }) : "never"}.` +
+                ? `Checked ${lastPoll ? oslo(lastPoll.at) : "never"}.` +
                   (keyExpires ? ` Key expires ${formatDay(keyExpires, { day: "numeric", month: "long", year: "numeric" })}.` : "")
                 : "Add GARMIN_API_KEY in Vercel. Create the key in Garmin Connect, under Settings, Personal API."}
             </p>
@@ -138,6 +143,46 @@ async function Settings({ searchParams }: Pick<PageProps<"/settings">, "searchPa
                   Sync now
                 </SubmitButton>
               </form>
+            )}
+          </Panel>
+          <Panel>
+            <div className="flex items-baseline justify-between gap-3">
+              <h3 className="font-medium">Workouts to your watch</h3>
+              <span className={`text-sm ${!intervalsOn ? "text-muted" : sendStatus?.error ? "text-warn" : "text-good"}`}>
+                {!intervalsOn ? "Off" : sendStatus?.error ? "Failing" : "On"}
+              </span>
+            </div>
+            <p className="mt-1 text-sm text-muted">
+              Planned runs, rides and swims for the next {SYNC_DAYS} days go to your Intervals.icu calendar, which sends them
+              to Garmin Connect. Your watch and bike computer get them on their next sync, under the day&apos;s workouts.
+            </p>
+            {intervalsOn ? (
+              <>
+                {sendStatus && (
+                  <p className="mt-1 text-sm text-muted">
+                    Last sent {oslo(sendStatus.at)}: {sendStatus.sent} {sendStatus.sent === 1 ? "workout" : "workouts"} on the
+                    calendar.
+                  </p>
+                )}
+                {sendStatus?.error && <p className="mt-1 break-words text-sm text-warn">{sendStatus.error}</p>}
+                {sendStatus && sendStatus.missingHr.length > 0 && (
+                  <p className="mt-1 text-sm text-warn">
+                    Heart-rate targets were left off ({sendStatus.missingHr.join(", ")}): set LTHR or max HR for that sport in
+                    Intervals.icu.
+                  </p>
+                )}
+                {params.sent === "busy" && <p className="mt-1 text-sm text-ink">Already sending, try again in a minute.</p>}
+                <form action={sendWorkoutsNow} className="mt-3">
+                  <SubmitButton variant="quiet" pendingText="Sending…">
+                    Send now
+                  </SubmitButton>
+                </form>
+              </>
+            ) : (
+              <p className="mt-1 text-sm text-muted">
+                Set INTERVALS_API_KEY in Vercel. Create the key in Intervals.icu under Settings, Developer, and turn on
+                uploading planned workouts in its Garmin connection.
+              </p>
             )}
           </Panel>
           <Panel>

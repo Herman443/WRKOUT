@@ -20,6 +20,13 @@ export const env = {
   get garminApiKey() {
     return process.env.GARMIN_API_KEY ?? null;
   },
+  /** Intervals.icu API key; set, planned workouts are sent on to Garmin through Intervals.icu */
+  get intervalsApiKey() {
+    return process.env.INTERVALS_API_KEY || null;
+  },
+  get intervalsAthleteId() {
+    return process.env.INTERVALS_ATHLETE_ID || "0";
+  },
   get tokenEncryptionKey() {
     return required("TOKEN_ENCRYPTION_KEY");
   },

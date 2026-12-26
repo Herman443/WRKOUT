@@ -25,6 +25,7 @@ import { requireSession } from "@/lib/auth";
 import { addDays, startOfWeek, todayLocal, weekday } from "@/lib/dates";
 import { PR_DISTANCES } from "@/lib/forms";
 import { pollGarmin, rescoreActivity, saveTreadmillSession } from "@/lib/ingest";
+import { syncIntervals, syncIntervalsQuietly } from "@/lib/intervals/sync";
 import { getKv, setKv } from "@/lib/kv";
 import { enqueue, kickWorker } from "@/lib/jobs";
 import { decideChange, getActivePlan } from "@/lib/plan-store";
@@ -210,6 +211,7 @@ export async function sendCoachNote(form: FormData) {
 export async function decideProposal(form: FormData) {
   await requireSession();
   await decideChange(String(form.get("id")), form.get("decision") === "approve");
+  after(syncIntervalsQuietly);
   revalidatePath("/", "layout");
 }
 
@@ -234,6 +236,7 @@ export async function setWorkoutStatus(form: FormData) {
     .update(plannedWorkouts)
     .set({ status })
     .where(and(eq(plannedWorkouts.id, id), inArray(plannedWorkouts.status, ["planned", "skipped", "missed"])));
+  after(syncIntervalsQuietly);
   revalidatePath("/", "layout");
 }
 
@@ -243,6 +246,7 @@ export async function moveWorkout(form: FormData) {
   const date = String(form.get("date"));
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < todayLocal()) return;
   await db.update(plannedWorkouts).set({ date, status: "planned", source: "user" }).where(eq(plannedWorkouts.id, id));
+  after(syncIntervalsQuietly);
   revalidatePath("/", "layout");
 }
 
@@ -404,6 +408,16 @@ export async function syncNow() {
   const added = await pollGarmin();
   if (added.length) after(kickWorker);
   redirect(`/settings?synced=${added.length}`);
+}
+
+export async function sendWorkoutsNow() {
+  await requireSession();
+  // The outcome (or error) is stored in kv `intervals_status` and shown on the page.
+  const result = await syncIntervals().then(
+    (s) => (s ? "ok" : "busy"),
+    () => "failed",
+  );
+  redirect(`/settings?sent=${result}`);
 }
 
 // ---------- notifications ----------

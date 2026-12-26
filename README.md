@@ -8,6 +8,7 @@ A private, phone-first training app. You pick an activity (running, cycling or a
 - **Weekly review** every Sunday evening, which can also propose updated paces/zones.
 - **Treadmill runs** — switch a run session to *Treadmill* and its targets show as belt speed (km/h). A treadmill run's watch distance is treated as a guess (load from heart rate, pace not scored) until you enter what the treadmill showed, in total or lap by lap with incline; incline counts towards load.
 - **Live treadmill sessions** — start a planned run (or an unplanned one) on the treadmill in the app. The live screen counts down each step and sets the speed it plans; you nudge speed and incline when you run faster or slower. When the watch's run syncs, its distance, laps (one per step, with the watch's heart rate) and incline come from the session; a session not recorded on the watch becomes an activity of its own.
+- **Workouts on the watch** — with an Intervals.icu key set, planned runs, rides and swims for the next 14 days go to your Intervals.icu calendar, which uploads them to Garmin Connect; the watch or bike computer gets them on its next sync, as the day's workout to follow. Pace and power targets are sent as absolute values; heart-rate targets as % of the LTHR (or max HR) set in Intervals.icu, which it turns back into the same bpm. Changes and removals follow within 15 minutes, or straight away after a plan change.
 - **Coach chat** — tell it about soreness, travel or a bad night and it adapts the plan.
 - **App feedback** — the lightbulb in the top corner of every page saves a note about the app, with the page it was written on, for reading back while developing.
 - **Claude app connector** — add WRKOUT as a custom connector in the Claude app and talk to Claude about your training. Claude can read your plan and analyses and propose plan changes, which you approve in WRKOUT.
@@ -18,6 +19,7 @@ A private, phone-first training app. You pick an activity (running, cycling or a
 Phone (PWA + Web Push) ─► Next.js on Vercel (wrkout.hermanostengen.com)
                               ├─ Supabase Postgres (schema "wrkout") + pg_cron → /api/cron/tick every 15 min
                               ├─ Garmin Connect Personal API (activities, FIT files, sleep, HRV)
+                              ├─ Intervals.icu API (planned workouts → Garmin Connect → watch)
                               ├─ Claude API (claude-opus-5-5)
                               └─ /api/mcp/<secret> ◄─ Claude app custom connector
 ```
@@ -27,13 +29,14 @@ Phone (PWA + Web Push) ─► Next.js on Vercel (wrkout.hermanostengen.com)
 | `src/lib/training/` | Pure training science: VDOT, zones, load (TSS/CTL/ATL/ACWR), matching, compliance, guardrails, change scoping. Unit-tested. |
 | `src/lib/ai/` | Coach prompt, context builder, plan generation, activity analysis, weekly review, coach replies. |
 | `src/lib/garmin/` | Personal API client, activity mapping, FIT parsing. |
+| `src/lib/intervals/` | Intervals.icu client, workout text format, and the two-week calendar sync. |
 | `src/lib/mcp/`, `src/app/api/mcp/` | WRKOUT's own MCP server for the Claude app's custom connector. |
 | `src/lib/jobs.ts`, `src/lib/tick.ts` | Durable job queue and the 15-minute scheduler. |
 | `src/app/` | Pages (Today, Plan, Workout, Activities, Coach, Settings, Onboarding) and API routes. |
 
 ### Why it's built this way
 
-- **Garmin is the data source.** Garmin's Personal API (opened October 2026) is free and official, but read-only and pull-only — hence polling, and no pushing workouts to the watch (yet).
+- **Garmin is the data source.** Garmin's Personal API (opened October 2026) is free and official, but read-only and pull-only — hence polling. Workouts reach the watch the other way round, through Intervals.icu, whose Garmin connection can upload planned workouts.
 - **Guardrails in code, judgement in Claude.** Ramp rate, deload frequency, taper, quality-session caps and hard-day spacing are checked in code; failing plans are sent back to Claude once for a fix.
 - **Each long AI step runs in its own function invocation** (job queue), so nothing hits Vercel's 300-second limit.
 
@@ -72,6 +75,12 @@ You need: a GitHub repo (this one), and free Vercel and Supabase accounts. You a
     - In Claude, go to Settings → Connectors → *Add custom connector*, paste the URL, and leave the OAuth fields empty.
     - Then ask Claude about your training. Connectors sync to the phone app.
     - The URL is the only credential. To revoke it, change `MCP_SECRET`.
+
+10. **Workouts to the watch (optional).**
+    - Create a free account at intervals.icu and connect Garmin under Settings → Connections, with *Upload planned workouts* turned on.
+    - In Intervals.icu, set LTHR (or max HR) for Run and Ride, so heart-rate targets come out in the right bpm.
+    - Under Settings → Developer Settings, create an API key and set it as `INTERVALS_API_KEY`.
+    - Settings → *Workouts to your watch* shows the last send; *Send now* sends straight away. Only events WRKOUT created are changed or deleted.
 
 Then open the app and choose a plan. Building the plan takes a few minutes, and you'll get a notification when it's ready.
 

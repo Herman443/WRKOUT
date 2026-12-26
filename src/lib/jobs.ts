@@ -84,6 +84,8 @@ export async function runOneJob(): Promise<boolean> {
   try {
     await handlers[job.kind](job.payload);
     await db.update(jobs).set({ status: "done", error: null }).where(eq(jobs.id, job.id));
+    // Every job can change planned workouts; send them on to the watch straight away.
+    if (env.intervalsApiKey) await (await import("./intervals/sync")).syncIntervalsQuietly();
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     console.error(`job ${job.kind} failed`, e);

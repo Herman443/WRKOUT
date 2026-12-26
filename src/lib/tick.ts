@@ -6,6 +6,7 @@ import type { LastWeeklyReview } from "./ai/review";
 import { addDays, diffDays, localTime, startOfWeek, todayLocal, weekday } from "./dates";
 import { env } from "./env";
 import { backfillDailyHealth, fetchDailyHealth, hasOvernightData, logUnsyncedTreadmillSessions, pollGarmin } from "./ingest";
+import { syncIntervals } from "./intervals/sync";
 import { getKv, setKv } from "./kv";
 import { enqueue, hasOpenJob, kickWorker } from "./jobs";
 import { getActivePlan, getWeeks, workoutsBetween } from "./plan-store";
@@ -166,6 +167,14 @@ export async function tick(now = new Date()) {
         url: "/settings",
         tag: "garmin-key",
       });
+    });
+  }
+
+  // Keeps the coming two weeks on the Intervals.icu calendar, and so on the watch.
+  if (env.intervalsApiKey) {
+    await step("intervals", async () => {
+      const s = await syncIntervals(now);
+      return s ? { sent: s.sent, created: s.created, updated: s.updated, deleted: s.deleted } : "already running";
     });
   }
 
